@@ -1,0 +1,168 @@
+# Smart contracts
+
+Two contracts, neither upgradeable. All amounts and prices are `i128` with 7
+decimals. Function names are approved; **parameter lists, types, storage and
+errors are Proposed** unless a `D-n` is cited.
+
+## vault
+
+| Function | Caller | Effect | Event (fields) |
+| --- | --- | --- | --- |
+| `__constructor(admin, token)` | deployer | Sets admin and token | |
+| `set_trading(trading)` | admin, once | Names the `trading` contract | `TradingSet` (trading) |
+| `deposit(amount)` | admin | Adds funds | `Deposited` (amount) |
+| `withdraw(amount)` | admin | Takes out free funds only | `Withdrawn` (amount) |
+| `reserve(amount)` | `trading` | Sets funds aside | `Reserved` (amount) |
+| `settle(trader, reserved_amount, pay)` | `trading` | Releases the reserve and pays `pay <= reserved_amount` | `Settled` (trader, reserved_amount, pay) |
+| `balances() -> (total, reserved)` | anyone | View | |
+
+- Instance storage: `Admin`, `Token`, `Trading`, `Reserved`.
+- `total` is the contract's token balance, so fees and losses sent by `trading`
+  count without an extra call.
+- Invariant: `reserved <= total`.
+- Errors: `AlreadySet`, `TradingNotSet`, `InvalidAmount`,
+  `InsufficientLiquidity`, `PayExceedsReserved`, `ReserveUnderflow`.
+
+## trading
+
+There is no admin: everything is fixed at deployment.
+
+| Function | Auth |
+| --- | --- |
+| `__constructor(token, vault, oracle, oi_cap)` | deployer |
+| `open_market(trader, asset, direction, collateral, leverage, acceptable_price: Option<i128>) -> BytesN<32>` | `trader` |
+| `close_market(position_id, acceptable_price: Option<i128>)` | owner |
+| `liquidate(position_id)` | anyone |
+| `get_position(position_id) -> Position` | view |
+| `place_limit(trader, asset, direction, collateral, leverage, limit_price) -> u64` | `trader` |
+| `cancel_limit(order_id)` | owner |
+| `execute_limit(order_id) -> BytesN<32>` | anyone |
+| `set_tp_sl(position_id, take_profit: Option<i128>, stop_loss: Option<i128>)` | owner |
+| `execute_tp_sl(position_id)` | anyone |
+
+Errors: `CollateralTooSmall`, `InvalidAmount`, `InvalidLeverage`, `UnknownMarket`,
+`PriceUnavailable`, `PriceStale`, `PriceNotAcceptable`, `OpenInterestExceeded`,
+`PositionNotFound`, `PositionNotOpen`, `OrderNotPending`, `TriggerNotReached`,
+`InvalidTrigger`, `NotLiquidatable`, `PositionLiquidatable`.
+
+### Opening and closing
+
+- `leverage` is a whole number from 1 to 20.
+- Collateral is at least 10 tUSDC, a contract constant, for market and limit
+  orders (D-6).
+- `acceptable_price` is optional; empty means any price. Opening a long and
+  closing a short need `price <= acceptable_price`; opening a short and closing a
+  long need `price >= acceptable_price` (D-13).
+- While a position is liquidatable, `close_market` and `execute_tp_sl` are
+  refused: liquidation wins (D-5).
+
+### Limit orders
+
+- `place_limit` takes collateral plus the opening fee and stores both.
+  `execute_limit` sends the fee to the vault; `cancel_limit` returns both (D-4).
+- A size above the open interest cap is refused at placement. The cap is checked
+  again on execution; if that side is full, the order stays pending (D-15).
+- **Proposed:** a long fires when the price is at or below `limit_price`, a short
+  when at or above. It opens at the current oracle price.
+
+### TP/SL
+
+- Checked against the entry and liquidation prices (D-11, D-5):
+  - Long: liquidation price < stop loss < entry price < take profit
+  - Short: take profit < entry price < stop loss < liquidation price
+- `set_tp_sl` reads no price. A level the market has already passed is accepted
+  and executes on the keeper's next run.
+- It stores exactly what is sent, so an empty value clears that setting (D-12).
+  The website pre-fills both fields.
+
+### Events (D-8, D-14)
+
+| Event | Fields | Emitted on |
+| --- | --- | --- |
+| `PositionOpened` | position_id, trader, asset, direction, collateral, leverage, size, quantity, entry_price | market open, limit execution |
+| `PositionClosed` | position_id (topic), close_price, close_ts, status | every ended position, liquidation included |
+| `PositionSettled` | position_id, trader, pnl, payout, reason (manual, take profit, stop loss) | manual close, TP/SL |
+| `PositionLiquidated` | position_id, trader, pnl | liquidation; the payout is always 0 |
+| `OrderPlaced` | order_id, trader, asset, direction, collateral, open_fee, leverage, limit_price | limit order placed |
+| `OrderCancelled` | order_id | limit order cancelled |
+| `OrderExecuted` | order_id, position_id | limit order executed |
+| `TpSlUpdated` | position_id, take_profit, stop_loss (empty means cleared) | `set_tp_sl` |
+
+- On liquidation, `pnl` is the loss at the price used to liquidate (for example
+  -95 on 100 collateral), not the whole collateral.
+- `PositionClosed` keeps the `mock-perpdex` layout (`position_id: BytesN<32>`,
+  `close_price: i128`, `close_ts: u64`, `status: PositionStatus`), although
+  `tosbi` reads no events, only `get_position`.
+
+### Storage
+
+| Key | Kind | Value |
+| --- | --- | --- |
+| `Config` | instance | token, vault, oracle, open interest cap |
+| `NextPosition`, `NextOrder` | instance | counters |
+| `OpenInterest(asset, direction)` | instance | total open size |
+| `Position(id)` | persistent | position, kept after close |
+| `Order(u64)` | persistent | limit order |
+
+- The position id is a counter in the last 8 bytes of `BytesN<32>`, as in the mock.
+- Persistent entries are extended to 30 days (threshold 7 days) only when written
+  (D-1). There is no extend function; an archived entry is restored when needed
+  (check the restore behaviour in step 2.1).
+- Instance storage and code, in both contracts: call
+  `env.storage().instance().extend_ttl` (30 days, threshold 7) in the one helper
+  that reads the configuration, as `tosbi` does. A contract unused for that long
+  is archived and has to be restored (D-18).
+
+## Position interface for `tosbi`
+
+```rust
+pub enum Direction { Long = 0, Short = 1 }
+pub enum PositionStatus { Open = 0, Closed = 1, Liquidated = 2 }
+
+pub struct Position {
+    pub owner: Address,
+    pub asset: Symbol,              // "XLM", "BTC", "ETH"
+    pub direction: Direction,
+    pub size: i128,                 // asset units (our "quantity")
+    pub entry_price: i128,
+    pub mark_price: i128,           // live while Open
+    pub status: PositionStatus,
+    pub open_ts: u64,
+    pub close_price: Option<i128>,  // set when Closed or Liquidated
+    pub close_ts: Option<u64>,
+}
+```
+
+This is what `get_position` returns; the stored record also holds collateral,
+leverage, size in tUSDC, take profit and stop loss.
+
+Rules from the `tosbi` TDD:
+
+- Field names and enum numbers must match exactly.
+- `close_price` and `close_ts` are written in the same transaction that ends the
+  position.
+- `tosbi` reads with `try_get_position`, where an error means "no position". So
+  `get_position` must not fail for an existing id when the price is stale:
+  `mark_price` is the last Reflector price without the age check, and closed
+  positions do not read the oracle (D-3).
+- `tosbi` accepts `close_price` only within 1.5% of the oracle price at
+  `close_ts`, otherwise it uses the oracle price.
+
+## Money rules
+
+- `size = collateral x leverage`
+- `quantity = size x UNIT / entry_price`
+- `pnl = size x (price - entry_price) / entry_price`, reversed for a short
+- Profit is at most `size`.
+- Fee: 0.1% of size on open (paid on top of collateral) and 0.1% on close (taken
+  from the payout, never more than the payout; a guard only, unreachable since
+  D-5).
+- `payout = max(collateral + pnl, 0) - closing fee`
+- Liquidatable when `loss x 10 >= collateral x 9`. The vault keeps the rest; no
+  closing fee.
+  - Long: `price <= entry x (1 - 0.9 / leverage)`
+  - Short: `price >= entry x (1 + 0.9 / leverage)`
+- Integers only; rounding favors the vault (profit down, loss and fee up).
+
+Example: long XLM, 100 collateral, 10x, entry 0.40: size 1,000, quantity 2,500
+XLM. At 0.44 the profit is 100. At 0.364 it is liquidatable.
