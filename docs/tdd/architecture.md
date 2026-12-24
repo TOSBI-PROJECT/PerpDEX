@@ -18,6 +18,28 @@ triggers, serves and hands out test tUSDC; it never holds a trader's key.
 
 `indexer`, `keeper` and `api` are one codebase run as three processes. No Redis.
 
+## Repository layout
+
+```text
+contracts/
+  vault/src/          lib.rs, test.rs
+  trading/src/        lib.rs, types.rs, price.rs, math.rs, test.rs
+backend/              one NestJS codebase
+  src/api/
+  src/indexer/
+  src/keeper/
+frontend/             Next.js
+scripts/              deploy
+.github/workflows/    CI
+docs/tdd/
+```
+
+- Create a file or folder only in the step that needs it.
+- Name files after the domain (`price`, `math`), not `utils` or `helpers`.
+- Split a file, or move tests into `src/test/`, only when it gets hard to read.
+- No generator boilerplate (per-contract `Makefile`, template `README.md`, sample
+  code).
+
 ## Who calls whom
 
 ```mermaid
