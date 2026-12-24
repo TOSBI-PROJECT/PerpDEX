@@ -14,12 +14,12 @@ errors are Proposed** unless a `D-n` is cited.
 | `withdraw(amount)` | admin | Takes out free funds only | `Withdrawn` (amount) |
 | `reserve(amount)` | `trading` | Sets funds aside | `Reserved` (amount) |
 | `settle(trader, reserved_amount, pay)` | `trading` | Releases the reserve and pays `pay <= reserved_amount` | `Settled` (trader, reserved_amount, pay) |
-| `balances() -> (total, reserved)` | anyone | View | |
+| `balances() -> (capital, reserved)` | anyone | View | |
 
-- Instance storage: `Admin`, `Token`, `Trading`, `Reserved`.
-- `total` is the contract's token balance, so fees and losses sent by `trading`
+- Instance storage: `Config` (admin, token), `Trading`, `Reserved`.
+- `capital` is the contract's token balance, so fees and losses sent by `trading`
   count without an extra call.
-- Invariant: `reserved <= total`.
+- Invariant: `reserved <= capital`.
 - Errors: `AlreadySet`, `TradingNotSet`, `InvalidAmount`,
   `InsufficientLiquidity`, `PayExceedsReserved`, `ReserveUnderflow`.
 

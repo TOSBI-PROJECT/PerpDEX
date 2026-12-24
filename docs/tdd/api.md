@@ -19,10 +19,13 @@ there is no login.
 | `GET /positions?trader=&status=&cursor=&limit=` | Positions, newest first |
 | `GET /positions/:id` | One position |
 | `GET /orders?trader=&status=&cursor=&limit=` | Limit orders, newest first |
+| `GET /vault` | Vault `capital` and `reserved`, read from `balances()` |
 | `GET /health` | Indexer lag, keeper last run, database status |
 | `POST /faucet` with `{ "address": "G…" }` | Sends 1,000 test tUSDC |
 
 - List routes require `trader`; `limit` is 1 to 200, default 50.
+- `/vault` caches the RPC result in memory for 5 seconds; nothing is stored in
+  the database.
 - `/health` answers `503` when the indexer lag (age of `caught_up_at`) is over 2
   minutes, it has never caught up, or the keeper has not run for 2 minutes.
 - `/faucet` answers `400` when the address has no tUSDC trustline or already holds
