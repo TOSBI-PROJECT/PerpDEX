@@ -16,6 +16,20 @@ errors are Proposed** unless a `D-n` is cited.
 | `settle(trader, reserved_amount, pay)` | `trading` | Releases the reserve and pays `pay <= reserved_amount` | `Settled` (trader, reserved_amount, pay) |
 | `balances() -> (capital, reserved)` | anyone | View | |
 
+- `reserve` and `settle` (approved 2026-12-24):
+  - `reserve(amount: i128)` and
+    `settle(trader: Address, reserved_amount: i128, pay: i128)` both return
+    `Result<(), Error>`.
+  - Both read the stored `Trading` address and call `require_auth` on it;
+    `TradingNotSet` before `set_trading`.
+  - `reserve`: `amount <= 0` is `InvalidAmount`; `amount > capital - reserved` is
+    `InsufficientLiquidity`.
+  - `settle`: `reserved_amount <= 0` or `pay < 0` is `InvalidAmount`;
+    `pay > reserved_amount` is `PayExceedsReserved`;
+    `reserved_amount > reserved` is `ReserveUnderflow`.
+  - `pay` is the trader's profit only. `pay = 0` makes no token transfer and
+    still emits `Settled`.
+  - Event fields are data, not topics.
 - Instance storage: `Config` (admin, token), `Trading`, `Reserved`.
 - `capital` is the contract's token balance, so fees and losses sent by `trading`
   count without an extra call.
