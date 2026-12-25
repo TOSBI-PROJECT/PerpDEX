@@ -3,7 +3,7 @@ use soroban_sdk::{contractclient, contracttype, symbol_short, Address, Env, Symb
 use crate::Error;
 
 const MAX_AGE_SECS: u64 = 600;
-const MARKETS: [Symbol; 3] = [
+pub const MARKETS: [Symbol; 3] = [
     symbol_short!("XLM"),
     symbol_short!("BTC"),
     symbol_short!("ETH"),

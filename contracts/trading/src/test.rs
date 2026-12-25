@@ -8,8 +8,8 @@ use vault::{Vault, VaultClient};
 
 use crate::{
     fee, is_liquidatable, notional, payout, pnl, price::price, quantity, CloseReason, Config,
-    Direction, Error, Key, Position, PositionClosed, PositionOpened, PositionRecord,
-    PositionStatus, Trading, TradingClient,
+    Direction, Error, Key, Order, OrderCancelled, OrderExecuted, OrderSetted, Position,
+    PositionClosed, PositionOpened, PositionRecord, PositionStatus, Trading, TradingClient,
 };
 
 const NOW: u64 = 1_000_000;
@@ -993,4 +993,510 @@ fn liquidate_refuses_a_stale_price() {
     env.ledger().set_timestamp(NOW + 601);
 
     assert_eq!(try_liquidate(&m, &id), Err(Error::PriceStale));
+}
+
+// Limit orders. Each order here is 100 tUSDC at 10x: notional 1_000, fee 1.
+
+/// An XLM limit order; the price is 7 decimals, as stored.
+fn place(m: &Market<'_>, direction: Direction, limit_price: i128) -> u64 {
+    m.trading.limit_order(
+        &m.trader,
+        &symbol_short!("XLM"),
+        &direction,
+        &(100 * UNIT),
+        &10,
+        &limit_price,
+    )
+}
+
+// D-4: the fee waits in `trading` with the collateral, and the vault reserves nothing yet.
+#[test]
+fn limit_order_takes_collateral_and_fee() {
+    let env = Env::default();
+    let m = market(&env);
+
+    place(&m, Direction::Long, 3_800_000);
+
+    assert_eq!(m.token.balance(&m.trader), 899 * UNIT);
+    assert_eq!(m.token.balance(&m.trading.address), 101 * UNIT);
+    assert_eq!(m.vault.balances(), (10_000 * UNIT, 0));
+}
+
+#[test]
+fn limit_order_stores_the_order_under_increasing_ids() {
+    let env = Env::default();
+    let m = market(&env);
+
+    assert_eq!(place(&m, Direction::Long, 3_800_000), 1);
+    assert_eq!(place(&m, Direction::Short, 4_200_000), 2);
+
+    let stored: Option<Order> = env.as_contract(&m.trading.address, || {
+        env.storage().persistent().get(&Key::Order(1))
+    });
+    assert_eq!(
+        stored,
+        Some(Order {
+            owner: m.trader,
+            asset: symbol_short!("XLM"),
+            direction: Direction::Long,
+            collateral: 100 * UNIT,
+            leverage: 10,
+            open_fee: UNIT,
+            limit_price: 3_800_000,
+        })
+    );
+}
+
+// D-1: 30 days, as for positions.
+#[test]
+fn limit_order_keeps_the_order_for_30_days() {
+    let env = Env::default();
+    let m = market(&env);
+
+    let id = place(&m, Direction::Long, 3_800_000);
+
+    let ttl = env.as_contract(&m.trading.address, || {
+        env.storage().persistent().get_ttl(&Key::Order(id))
+    });
+    assert_eq!(ttl, 30 * 17_280);
+}
+
+#[test]
+fn limit_order_publishes_event() {
+    let env = Env::default();
+    let m = market(&env);
+
+    let id = place(&m, Direction::Long, 3_800_000);
+
+    assert_eq!(
+        env.events().all().filter_by_contract(&m.trading.address),
+        [OrderSetted {
+            order_id: id,
+            trader: m.trader,
+            asset: symbol_short!("XLM"),
+            direction: Direction::Long,
+            collateral: 100 * UNIT,
+            open_fee: UNIT,
+            leverage: 10,
+            limit_price: 3_800_000,
+        }
+        .to_xdr(&env, &m.trading.address)]
+    );
+}
+
+#[test]
+fn limit_order_requires_the_trader_signature() {
+    let env = Env::default();
+    let m = market(&env);
+
+    place(&m, Direction::Long, 3_800_000);
+    assert!(env.auths().iter().any(|(signer, _)| *signer == m.trader));
+
+    env.set_auths(&[]);
+    assert!(m
+        .trading
+        .try_limit_order(
+            &m.trader,
+            &symbol_short!("XLM"),
+            &Direction::Long,
+            &(100 * UNIT),
+            &10,
+            &3_800_000,
+        )
+        .is_err());
+}
+
+// Like `NextPosition`: a counter in persistent storage could be archived on its own.
+#[test]
+fn limit_order_counts_ids_in_instance_storage() {
+    let env = Env::default();
+    let m = market(&env);
+
+    place(&m, Direction::Long, 3_800_000);
+
+    let next: Option<u64> = env.as_contract(&m.trading.address, || {
+        env.storage().instance().get(&Key::NextOrder)
+    });
+    assert_eq!(next, Some(1));
+}
+
+/// Places a long limit order and returns the contract's answer.
+fn try_place(
+    m: &Market<'_>,
+    asset: Symbol,
+    collateral: i128,
+    leverage: u32,
+    limit_price: i128,
+) -> Result<(), Error> {
+    match m.trading.try_limit_order(
+        &m.trader,
+        &asset,
+        &Direction::Long,
+        &collateral,
+        &leverage,
+        &limit_price,
+    ) {
+        Ok(_) => Ok(()),
+        Err(error) => Err(error.unwrap()),
+    }
+}
+
+#[test]
+fn limit_order_needs_at_least_10_tusdc() {
+    let env = Env::default();
+    let m = market(&env);
+    let xlm = symbol_short!("XLM");
+
+    for collateral in [10 * UNIT - 1, -100 * UNIT] {
+        assert_eq!(
+            try_place(&m, xlm.clone(), collateral, 10, 3_800_000),
+            Err(Error::CollateralTooSmall)
+        );
+    }
+    assert_eq!(try_place(&m, xlm, 10 * UNIT, 10, 3_800_000), Ok(()));
+}
+
+#[test]
+fn limit_order_takes_leverage_from_1_to_20() {
+    let env = Env::default();
+    let m = market(&env);
+    let xlm = symbol_short!("XLM");
+
+    for leverage in [0, 21] {
+        assert_eq!(
+            try_place(&m, xlm.clone(), 100 * UNIT, leverage, 3_800_000),
+            Err(Error::InvalidLeverage)
+        );
+    }
+    for leverage in [1, 20] {
+        assert_eq!(
+            try_place(&m, xlm.clone(), 100 * UNIT, leverage, 3_800_000),
+            Ok(())
+        );
+    }
+}
+
+// An order on an asset we do not trade could never execute.
+#[test]
+fn limit_order_refuses_an_unknown_market() {
+    let env = Env::default();
+    let m = market(&env);
+
+    assert_eq!(
+        try_place(&m, symbol_short!("DOGE"), 100 * UNIT, 10, 3_800_000),
+        Err(Error::UnknownMarket)
+    );
+}
+
+#[test]
+fn limit_order_needs_a_positive_limit_price() {
+    let env = Env::default();
+    let m = market(&env);
+
+    for limit_price in [0, -1] {
+        assert_eq!(
+            try_place(&m, symbol_short!("XLM"), 100 * UNIT, 10, limit_price),
+            Err(Error::InvalidAmount)
+        );
+    }
+}
+
+// D-15: only the order itself is compared with the cap; open exposure is checked at execution.
+#[test]
+fn limit_order_refuses_a_notional_above_the_side_cap() {
+    let env = Env::default();
+    let m = market_with_cap(&env, 1_000 * UNIT);
+    let xlm = symbol_short!("XLM");
+    open(&m, Direction::Long); // the long side is now full
+
+    assert_eq!(
+        try_place(&m, xlm.clone(), 100 * UNIT, 11, 3_800_000),
+        Err(Error::SideCapExceeded)
+    );
+    assert_eq!(try_place(&m, xlm, 100 * UNIT, 10, 3_800_000), Ok(()));
+}
+
+// The order waits for its price, so placing it needs none.
+#[test]
+fn limit_order_reads_no_price() {
+    let env = Env::default();
+    let m = market(&env);
+    env.ledger().set_timestamp(NOW + 601);
+
+    assert_eq!(
+        try_place(&m, symbol_short!("XLM"), 100 * UNIT, 10, 3_800_000),
+        Ok(())
+    );
+}
+
+fn try_cancel(m: &Market<'_>, order_id: u64) -> Result<(), Error> {
+    match m.trading.try_cancel_limit(&order_id) {
+        Ok(_) => Ok(()),
+        Err(error) => Err(error.unwrap()),
+    }
+}
+
+// D-4: collateral and fee both come back.
+#[test]
+fn cancel_limit_returns_collateral_and_fee() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = place(&m, Direction::Long, 3_800_000);
+
+    m.trading.cancel_limit(&id);
+
+    assert_eq!(m.token.balance(&m.trader), 1_000 * UNIT);
+    assert_eq!(m.token.balance(&m.trading.address), 0);
+    assert_eq!(m.vault.balances(), (10_000 * UNIT, 0));
+}
+
+// A second cancel would pay out money that belongs to the other order.
+#[test]
+fn cancel_limit_works_only_once() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = place(&m, Direction::Long, 3_800_000);
+    place(&m, Direction::Long, 3_800_000);
+
+    assert_eq!(try_cancel(&m, id), Ok(()));
+    assert_eq!(try_cancel(&m, id), Err(Error::OrderNotPending));
+    assert_eq!(try_cancel(&m, 99), Err(Error::OrderNotPending));
+    assert_eq!(m.token.balance(&m.trading.address), 101 * UNIT);
+}
+
+#[test]
+fn cancel_limit_removes_the_order() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = place(&m, Direction::Long, 3_800_000);
+
+    m.trading.cancel_limit(&id);
+
+    let exists = env.as_contract(&m.trading.address, || {
+        env.storage().persistent().has(&Key::Order(id))
+    });
+    assert!(!exists);
+}
+
+#[test]
+fn cancel_limit_publishes_event() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = place(&m, Direction::Long, 3_800_000);
+
+    m.trading.cancel_limit(&id);
+
+    assert_eq!(
+        env.events().all().filter_by_contract(&m.trading.address),
+        [OrderCancelled { order_id: id }.to_xdr(&env, &m.trading.address)]
+    );
+}
+
+#[test]
+fn cancel_limit_requires_the_owner_signature() {
+    let env = Env::default();
+    let m = market(&env);
+    let first = place(&m, Direction::Long, 3_800_000);
+    let second = place(&m, Direction::Long, 3_800_000);
+
+    m.trading.cancel_limit(&first);
+    assert!(env.auths().iter().any(|(signer, _)| *signer == m.trader));
+
+    env.set_auths(&[]);
+    assert!(m.trading.try_cancel_limit(&second).is_err());
+}
+
+// Execution. The market starts at 0.40; `place` sizes every order at 100 tUSDC and 10x.
+
+fn try_execute(m: &Market<'_>, order_id: u64) -> Result<(), Error> {
+    match m.trading.try_execute_limit(&order_id) {
+        Ok(_) => Ok(()),
+        Err(error) => Err(error.unwrap()),
+    }
+}
+
+fn order_exists(env: &Env, m: &Market<'_>, order_id: u64) -> bool {
+    env.as_contract(&m.trading.address, || {
+        env.storage().persistent().has(&Key::Order(order_id))
+    })
+}
+
+#[test]
+fn execute_limit_long_fires_at_or_below_the_limit_price() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = place(&m, Direction::Long, 3_800_000);
+
+    set_xlm(&m, 38_000_010_000_000);
+    assert_eq!(try_execute(&m, id), Err(Error::TriggerNotReached));
+    set_xlm(&m, 38_000_000_000_000);
+    assert_eq!(try_execute(&m, id), Ok(()));
+}
+
+#[test]
+fn execute_limit_short_fires_at_or_above_the_limit_price() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = place(&m, Direction::Short, 4_200_000);
+
+    set_xlm(&m, 41_999_990_000_000);
+    assert_eq!(try_execute(&m, id), Err(Error::TriggerNotReached));
+    set_xlm(&m, 42_000_000_000_000);
+    assert_eq!(try_execute(&m, id), Ok(()));
+}
+
+// The limit is 0.38 but the price fell to 0.35: the trader gets the better one.
+#[test]
+fn execute_limit_opens_at_the_current_price() {
+    let env = Env::default();
+    let m = market(&env);
+    let order_id = place(&m, Direction::Long, 3_800_000);
+    set_xlm(&m, 35_000_000_000_000);
+
+    let id = m.trading.execute_limit(&order_id);
+
+    assert_eq!(id, position_id(&env, 1));
+    let stored: Option<PositionRecord> = env.as_contract(&m.trading.address, || {
+        env.storage().persistent().get(&Key::Position(id))
+    });
+    assert_eq!(
+        stored,
+        Some(PositionRecord {
+            position: Position {
+                owner: m.trader,
+                asset: symbol_short!("XLM"),
+                direction: Direction::Long,
+                size: quantity(1_000 * UNIT, 3_500_000),
+                entry_price: 3_500_000,
+                mark_price: 3_500_000,
+                status: PositionStatus::Opened,
+                open_ts: NOW,
+                close_price: None,
+                close_ts: None,
+            },
+            collateral: 100 * UNIT,
+            leverage: 10,
+        })
+    );
+}
+
+#[test]
+fn execute_limit_sends_the_fee_to_the_vault_and_reserves_notional() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = place(&m, Direction::Long, 4_000_000);
+
+    m.trading.execute_limit(&id);
+
+    assert_eq!(m.token.balance(&m.trader), 899 * UNIT);
+    assert_eq!(m.token.balance(&m.trading.address), 100 * UNIT);
+    assert_eq!(m.vault.balances(), (10_001 * UNIT, 1_000 * UNIT));
+}
+
+// Executing twice would open two positions with one deposit.
+#[test]
+fn an_executed_order_cannot_be_executed_or_cancelled() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = place(&m, Direction::Long, 4_000_000);
+    place(&m, Direction::Long, 4_000_000); // its money must stay untouched
+
+    assert_eq!(try_execute(&m, id), Ok(()));
+    assert_eq!(try_execute(&m, id), Err(Error::OrderNotPending));
+    assert_eq!(try_cancel(&m, id), Err(Error::OrderNotPending));
+    assert_eq!(m.token.balance(&m.trading.address), 201 * UNIT);
+}
+
+#[test]
+fn execute_limit_refuses_a_cancelled_or_unknown_order() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = place(&m, Direction::Long, 4_000_000);
+    m.trading.cancel_limit(&id);
+
+    assert_eq!(try_execute(&m, id), Err(Error::OrderNotPending));
+    assert_eq!(try_execute(&m, 99), Err(Error::OrderNotPending));
+}
+
+#[test]
+fn execute_limit_needs_no_signature() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = place(&m, Direction::Long, 4_000_000);
+    env.set_auths(&[]);
+
+    assert_eq!(try_execute(&m, id), Ok(()));
+}
+
+// D-15: a full side leaves the order waiting, with its money.
+#[test]
+fn execute_limit_keeps_the_order_while_the_side_is_full() {
+    let env = Env::default();
+    let m = market_with_cap(&env, 1_000 * UNIT);
+    let id = place(&m, Direction::Long, 4_000_000);
+    let filler = open(&m, Direction::Long);
+
+    assert_eq!(try_execute(&m, id), Err(Error::SideCapExceeded));
+    assert!(order_exists(&env, &m, id));
+    assert_eq!(m.token.balance(&m.trading.address), 201 * UNIT);
+
+    m.trading.close_position(&filler, &None);
+    assert_eq!(try_execute(&m, id), Ok(()));
+}
+
+#[test]
+fn execute_limit_keeps_the_order_when_the_vault_lacks_funds() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = place(&m, Direction::Long, 4_000_000);
+    m.vault.withdraw(&(10_000 * UNIT));
+
+    assert_eq!(try_execute(&m, id), Err(Error::InsufficientLiquidity));
+    assert!(order_exists(&env, &m, id));
+    assert_eq!(m.token.balance(&m.trading.address), 101 * UNIT);
+    assert_eq!(m.vault.balances(), (0, 0));
+}
+
+#[test]
+fn execute_limit_refuses_a_stale_price() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = place(&m, Direction::Long, 4_000_000);
+    env.ledger().set_timestamp(NOW + 601);
+
+    assert_eq!(try_execute(&m, id), Err(Error::PriceStale));
+    assert!(order_exists(&env, &m, id));
+}
+
+// The indexer needs the position row before the order can point to it.
+#[test]
+fn execute_limit_publishes_position_opened_then_order_executed() {
+    let env = Env::default();
+    let m = market(&env);
+    let order_id = place(&m, Direction::Long, 4_000_000);
+
+    let id = m.trading.execute_limit(&order_id);
+
+    assert_eq!(
+        env.events().all().filter_by_contract(&m.trading.address),
+        [
+            PositionOpened {
+                position_id: id.clone(),
+                trader: m.trader,
+                asset: symbol_short!("XLM"),
+                direction: Direction::Long,
+                collateral: 100 * UNIT,
+                leverage: 10,
+                notional: 1_000 * UNIT,
+                quantity: 2_500 * UNIT,
+                entry_price: 4_000_000,
+            }
+            .to_xdr(&env, &m.trading.address),
+            OrderExecuted {
+                order_id,
+                position_id: id,
+            }
+            .to_xdr(&env, &m.trading.address),
+        ]
+    );
 }

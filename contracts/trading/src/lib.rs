@@ -1,10 +1,9 @@
 #![no_std]
+use crate::price::{price, MARKETS};
 use soroban_sdk::{
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype, token,
     Address, BytesN, Env, Symbol,
 };
-
-use crate::price::price;
 
 mod price;
 
@@ -30,6 +29,8 @@ pub enum Key {
     NextPosition,
     Position(BytesN<32>),
     Exposure(Symbol, Direction),
+    NextOrder,
+    Order(u64),
 }
 
 #[contracttype]
@@ -82,6 +83,18 @@ pub struct PositionRecord {
     pub leverage: u32,
 }
 
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Order {
+    pub owner: Address,
+    pub asset: Symbol,
+    pub direction: Direction,
+    pub collateral: i128,
+    pub leverage: u32,
+    pub open_fee: i128,
+    pub limit_price: i128,
+}
+
 #[contractevent]
 pub struct PositionOpened {
     pub position_id: BytesN<32>,
@@ -105,6 +118,29 @@ pub struct PositionClosed {
     pub reason: CloseReason,
     pub close_price: i128,
     pub close_ts: u64,
+}
+
+#[contractevent]
+pub struct OrderSetted {
+    pub order_id: u64,
+    pub trader: Address,
+    pub asset: Symbol,
+    pub direction: Direction,
+    pub collateral: i128,
+    pub leverage: u32,
+    pub open_fee: i128,
+    pub limit_price: i128,
+}
+
+#[contractevent]
+pub struct OrderCancelled {
+    pub order_id: u64,
+}
+
+#[contractevent]
+pub struct OrderExecuted {
+    pub order_id: u64,
+    pub position_id: BytesN<32>,
 }
 
 #[contracterror]
@@ -178,9 +214,6 @@ impl Trading {
         let price = price(&env, &config.oracle, &asset)?;
         check_price(price, acceptable_price, direction == Direction::Long)?;
         let notional = notional(collateral, leverage);
-        if update_exposure(&env, &asset, direction, notional) > config.side_cap {
-            return Err(Error::SideCapExceeded);
-        }
         token::TokenClient::new(&env, &config.token).transfer(
             &trader,
             &env.current_contract_address(),
@@ -191,43 +224,9 @@ impl Trading {
             &config.vault,
             &fee(notional),
         );
-        if VaultClient::new(&env, &config.vault)
-            .try_reserve(&notional)
-            .is_err()
-        {
-            return Err(Error::InsufficientLiquidity);
-        };
-        let record = PositionRecord {
-            position: Position {
-                owner: trader.clone(),
-                asset: asset.clone(),
-                direction,
-                size: quantity(notional, price),
-                entry_price: price,
-                mark_price: price,
-                status: PositionStatus::Opened,
-                open_ts: env.ledger().timestamp(),
-                close_price: None,
-                close_ts: None,
-            },
-            collateral,
-            leverage,
-        };
-        let id = next_position_id(&env);
-        save_position(&env, &id, &record);
-        PositionOpened {
-            position_id: id.clone(),
-            trader,
-            asset,
-            direction,
-            collateral,
-            leverage,
-            notional,
-            quantity: quantity(notional, price),
-            entry_price: price,
-        }
-        .publish(&env);
-        Ok(id)
+        start_position(
+            &env, &config, trader, asset, direction, collateral, leverage, price,
+        )
     }
     pub fn close_position(
         env: Env,
@@ -345,6 +344,123 @@ impl Trading {
         .publish(&env);
         Ok(())
     }
+    pub fn limit_order(
+        env: Env,
+        trader: Address,
+        asset: Symbol,
+        direction: Direction,
+        collateral: i128,
+        leverage: u32,
+        limit_price: i128,
+    ) -> Result<u64, Error> {
+        trader.require_auth();
+        if collateral < MIN_COLLATERAL {
+            return Err(Error::CollateralTooSmall);
+        }
+        if !(1..=20).contains(&leverage) {
+            return Err(Error::InvalidLeverage);
+        }
+        if !MARKETS.contains(&asset) {
+            return Err(Error::UnknownMarket);
+        }
+        if limit_price <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+        let config = config(&env);
+        let notional = notional(collateral, leverage);
+        if notional > config.side_cap {
+            return Err(Error::SideCapExceeded);
+        }
+        let open_fee = fee(notional);
+        token::TokenClient::new(&env, &config.token).transfer(
+            &trader,
+            &env.current_contract_address(),
+            &(collateral + open_fee),
+        );
+        let order_id = env.storage().instance().get(&Key::NextOrder).unwrap_or(0) + 1;
+        env.storage().instance().set(&Key::NextOrder, &order_id);
+        let order = Order {
+            owner: trader.clone(),
+            asset: asset.clone(),
+            direction,
+            collateral,
+            leverage,
+            open_fee,
+            limit_price,
+        };
+        env.storage()
+            .persistent()
+            .set(&Key::Order(order_id), &order);
+        env.storage()
+            .persistent()
+            .extend_ttl(&Key::Order(order_id), TTL_THRESHOLD, TTL_EXTEND_TO);
+        OrderSetted {
+            order_id,
+            trader,
+            asset,
+            direction,
+            collateral,
+            leverage,
+            open_fee,
+            limit_price,
+        }
+        .publish(&env);
+        Ok(order_id)
+    }
+    pub fn cancel_limit(env: Env, order_id: u64) -> Result<(), Error> {
+        let order: Order = env
+            .storage()
+            .persistent()
+            .get(&Key::Order(order_id))
+            .ok_or(Error::OrderNotPending)?;
+        order.owner.require_auth();
+        env.storage().persistent().remove(&Key::Order(order_id));
+        let config = config(&env);
+        token::TokenClient::new(&env, &config.token).transfer(
+            &env.current_contract_address(),
+            &order.owner,
+            &(order.collateral + order.open_fee),
+        );
+        OrderCancelled { order_id }.publish(&env);
+        Ok(())
+    }
+    pub fn execute_limit(env: Env, order_id: u64) -> Result<BytesN<32>, Error> {
+        let order: Order = env
+            .storage()
+            .persistent()
+            .get(&Key::Order(order_id))
+            .ok_or(Error::OrderNotPending)?;
+        let config = config(&env);
+        let price = price(&env, &config.oracle, &order.asset)?;
+        check_price(
+            price,
+            Some(order.limit_price),
+            order.direction == Direction::Long,
+        )
+        .map_err(|_| Error::TriggerNotReached)?;
+        env.storage().persistent().remove(&Key::Order(order_id));
+        token::TokenClient::new(&env, &config.token).transfer(
+            &env.current_contract_address(),
+            &config.vault,
+            &order.open_fee,
+        );
+        let position_id = start_position(
+            &env,
+            &config,
+            order.owner,
+            order.asset,
+            order.direction,
+            order.collateral,
+            order.leverage,
+            price,
+        )?;
+        OrderExecuted {
+            order_id,
+            position_id: position_id.clone(),
+        }
+        .publish(&env);
+        Ok(position_id)
+    }
 }
 
 fn notional(collateral: i128, leverage: u32) -> i128 {
@@ -420,6 +536,59 @@ fn next_position_id(env: &Env) -> BytesN<32> {
     let mut bytes = [0; 32];
     bytes[24..].copy_from_slice(&next.to_be_bytes());
     BytesN::from_array(env, &bytes)
+}
+
+fn start_position(
+    env: &Env,
+    config: &Config,
+    trader: Address,
+    asset: Symbol,
+    direction: Direction,
+    collateral: i128,
+    leverage: u32,
+    price: i128,
+) -> Result<BytesN<32>, Error> {
+    let notional = notional(collateral, leverage);
+    if update_exposure(env, &asset, direction, notional) > config.side_cap {
+        return Err(Error::SideCapExceeded);
+    }
+    if VaultClient::new(env, &config.vault)
+        .try_reserve(&notional)
+        .is_err()
+    {
+        return Err(Error::InsufficientLiquidity);
+    };
+    let record = PositionRecord {
+        position: Position {
+            owner: trader.clone(),
+            asset: asset.clone(),
+            direction,
+            size: quantity(notional, price),
+            entry_price: price,
+            mark_price: price,
+            status: PositionStatus::Opened,
+            open_ts: env.ledger().timestamp(),
+            close_price: None,
+            close_ts: None,
+        },
+        collateral,
+        leverage,
+    };
+    let id = next_position_id(env);
+    save_position(env, &id, &record);
+    PositionOpened {
+        position_id: id.clone(),
+        trader,
+        asset,
+        direction,
+        collateral,
+        leverage,
+        notional,
+        quantity: quantity(notional, price),
+        entry_price: price,
+    }
+    .publish(env);
+    Ok(id)
 }
 
 #[cfg(test)]

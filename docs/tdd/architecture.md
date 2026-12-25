@@ -118,7 +118,7 @@ sequenceDiagram
     participant T as trading
     participant K as keeper
     participant V as vault
-    Trader->>T: place_limit, collateral + opening fee
+    Trader->>T: limit_order, collateral + opening fee
     T->>T: hold both, order pending
     loop every 30 s
         K->>K: price reached?

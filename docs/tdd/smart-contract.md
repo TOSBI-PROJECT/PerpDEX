@@ -49,7 +49,7 @@ else is fixed at deployment.
 | `close_position(position_id, acceptable_price: Option<i128>)` | owner |
 | `liquidate(position_id)` | anyone |
 | `get_position(position_id) -> Position` | view |
-| `place_limit(trader, asset, direction, collateral, leverage, limit_price) -> u64` | `trader` |
+| `limit_order(trader, asset, direction, collateral, leverage, limit_price) -> u64` | `trader` |
 | `cancel_limit(order_id)` | owner |
 | `execute_limit(order_id) -> BytesN<32>` | anyone |
 | `set_tp_sl(position_id, take_profit: Option<i128>, stop_loss: Option<i128>)` | owner |
@@ -102,12 +102,24 @@ reserve the notional).
 
 ### Limit orders
 
-- `place_limit` takes collateral plus the opening fee and stores both.
+- `limit_order` takes collateral plus the opening fee and stores both.
   `execute_limit` sends the fee to the vault; `cancel_limit` returns both (D-4).
 - A notional above the side cap is refused at placement. The cap is checked
   again on execution; if that side is full, the order stays pending (D-15).
-- **Proposed:** a long fires when the price is at or below `limit_price`, a short
-  when at or above. It opens at the current oracle price.
+- A long fires when the price is at or below `limit_price`, a short when at or
+  above. It opens at the current oracle price.
+- Approved 2026-12-25:
+  - `limit_order` returns `Result<u64, Error>`, `cancel_limit` returns
+    `Result<(), Error>`, `execute_limit` returns `Result<BytesN<32>, Error>`.
+  - `limit_order` reads no price. It refuses collateral below the minimum,
+    leverage outside 1 to 20, an unknown market, `limit_price <= 0`
+    (`InvalidAmount`) and a notional above the side cap.
+  - Stored order: `Order { owner, asset, direction, collateral, leverage,
+    open_fee, limit_price }`. The fee is stored so that `cancel_limit` returns
+    what was taken even if an upgrade changes the rate.
+  - Cancelling or executing removes the order; a missing order is
+    `OrderNotPending`.
+  - `NextOrder` starts so that the first id is 1.
 
 ### TP/SL
 
@@ -125,7 +137,7 @@ reserve the notional).
 | --- | --- | --- |
 | `PositionOpened` | position_id, trader, asset, direction, collateral, leverage, notional, quantity, entry_price | market open, limit execution |
 | `PositionClosed` | position_id (topic), close_price, close_ts, status, pnl, payout, reason | every ended position, liquidation included |
-| `OrderPlaced` | order_id, trader, asset, direction, collateral, open_fee, leverage, limit_price | limit order placed |
+| `OrderSetted` | order_id, trader, asset, direction, collateral, open_fee, leverage, limit_price | limit order placed |
 | `OrderCancelled` | order_id | limit order cancelled |
 | `OrderExecuted` | order_id, position_id | limit order executed |
 | `TpSlUpdated` | position_id, take_profit, stop_loss (empty means cleared) | `set_tp_sl` |
