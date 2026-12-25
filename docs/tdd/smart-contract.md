@@ -1,6 +1,6 @@
 # Smart contracts
 
-Two contracts, neither upgradeable. All amounts and prices are `i128` with 7
+Two contracts; only `trading` is upgradeable (D-21). All amounts and prices are `i128` with 7
 decimals. Function names are approved; **parameter lists, types, storage and
 errors are Proposed** unless a `D-n` is cited.
 
@@ -39,11 +39,12 @@ errors are Proposed** unless a `D-n` is cited.
 
 ## trading
 
-There is no admin: everything is fixed at deployment.
+The admin can only upgrade the code, after a 24-hour delay (D-21). Everything
+else is fixed at deployment.
 
 | Function | Auth |
 | --- | --- |
-| `__constructor(token, vault, oracle, oi_cap)` | deployer |
+| `__constructor(admin, token, vault, oracle, oi_cap)` | deployer |
 | `open_market(trader, asset, direction, collateral, leverage, acceptable_price: Option<i128>) -> BytesN<32>` | `trader` |
 | `close_market(position_id, acceptable_price: Option<i128>)` | owner |
 | `liquidate(position_id)` | anyone |
@@ -53,11 +54,23 @@ There is no admin: everything is fixed at deployment.
 | `execute_limit(order_id) -> BytesN<32>` | anyone |
 | `set_tp_sl(position_id, take_profit: Option<i128>, stop_loss: Option<i128>)` | owner |
 | `execute_tp_sl(position_id)` | anyone |
+| `propose_upgrade(wasm_hash: BytesN<32>)` | admin |
+| `execute_upgrade()` | admin, 24 hours after the proposal |
+| `cancel_upgrade()` | admin |
 
 Errors: `CollateralTooSmall`, `InvalidAmount`, `InvalidLeverage`, `UnknownMarket`,
 `PriceUnavailable`, `PriceStale`, `PriceNotAcceptable`, `OpenInterestExceeded`,
 `PositionNotFound`, `PositionNotOpen`, `OrderNotPending`, `TriggerNotReached`,
-`InvalidTrigger`, `NotLiquidatable`, `PositionLiquidatable`.
+`InvalidTrigger`, `NotLiquidatable`, `PositionLiquidatable`,
+`NoPendingUpgrade`, `Timelocked`.
+
+### Upgrades (D-21)
+
+- **Proposed:** one pending upgrade at a time; a new proposal replaces it and
+  restarts the delay. The delay is a contract constant.
+- Events `UpgradeProposed` (wasm_hash, eta), `UpgradeExecuted` (wasm_hash) and
+  `UpgradeCancelled`.
+- New code must still read the stored data.
 
 ### Opening and closing
 
@@ -112,7 +125,8 @@ Errors: `CollateralTooSmall`, `InvalidAmount`, `InvalidLeverage`, `UnknownMarket
 
 | Key | Kind | Value |
 | --- | --- | --- |
-| `Config` | instance | token, vault, oracle, open interest cap |
+| `Config` | instance | admin, token, vault, oracle, open interest cap |
+| `PendingUpgrade` | instance | wasm hash and the time it can run |
 | `NextPosition`, `NextOrder` | instance | counters |
 | `OpenInterest(asset, direction)` | instance | total open size |
 | `Position(id)` | persistent | position, kept after close |
@@ -131,7 +145,7 @@ Errors: `CollateralTooSmall`, `InvalidAmount`, `InvalidLeverage`, `UnknownMarket
 
 ```rust
 pub enum Direction { Long = 0, Short = 1 }
-pub enum PositionStatus { Open = 0, Closed = 1, Liquidated = 2 }
+pub enum PositionStatus { Opened = 0, Closed = 1, Liquidated = 2 }
 
 pub struct Position {
     pub owner: Address,
@@ -139,7 +153,7 @@ pub struct Position {
     pub direction: Direction,
     pub size: i128,                 // asset units (our "quantity")
     pub entry_price: i128,
-    pub mark_price: i128,           // live while Open
+    pub mark_price: i128,           // live while Opened
     pub status: PositionStatus,
     pub open_ts: u64,
     pub close_price: Option<i128>,  // set when Closed or Liquidated
@@ -152,7 +166,8 @@ leverage, size in tUSDC, take profit and stop loss.
 
 Rules from the `tosbi` TDD:
 
-- Field names and enum numbers must match exactly.
+- Field names and enum numbers must match exactly; enum variant names are not
+  stored on chain.
 - `close_price` and `close_ts` are written in the same transaction that ends the
   position.
 - `tosbi` reads with `try_get_position`, where an error means "no position". So

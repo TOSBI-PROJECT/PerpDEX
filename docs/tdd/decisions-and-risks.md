@@ -7,7 +7,7 @@ Everything here is approved. The exact rules are in the other docs; parts marked
 
 | Decision | Why |
 | --- | --- |
-| Our own small contracts, not upgradeable | Effort goes to the backend, on a real chain; the admin cannot change rules |
+| Our own small contracts; only `trading` is upgradeable, behind a timelock (D-21) | Fixes keep the address and open positions; learn governance |
 | `trading` holds collateral, `vault` holds its own money | Keeps them apart; practice cross-contract permissions |
 | Market orders fill at once at the Reflector price | No price service of our own |
 | Funds set aside at open, profit capped at size | A position can always be paid |
@@ -41,6 +41,7 @@ Everything here is approved. The exact rules are in the other docs; parts marked
 | D-18 | Instance storage is extended on every configuration read | Same as `tosbi`; one place per contract |
 | D-19 | Own "Get tUSDC" button: trustline, then our faucet | The trader stays on our website |
 | D-20 | The faucet in `api` holds the issuer key | No extra account; testnet money has no value |
+| D-21 | `trading` upgrades through a 24-hour timelock run by its admin | As `tosbi`; a change is visible before it applies |
 
 ## Risks accepted (testnet only)
 
@@ -49,7 +50,9 @@ Everything here is approved. The exact rules are in the other docs; parts marked
 | Price is out of date | A trader who sees the market move elsewhere profits from the vault | 10-minute limit, fees, cap; not eliminated |
 | At 20x a 4.5% move allows liquidation; past 5% the loss exceeds collateral | The vault cannot collect the extra loss | Vault keeps liquidation remainders |
 | A bug in `trading` | Could drain the vault | `settle` is limited to reserved funds; tests |
-| Contracts cannot be changed | A fix means redeploy, lost positions, new `tosbi` approval | Tests before deploy |
+| `vault` cannot be changed | A fix means redeploy, with a new `trading` | Tests before deploy |
+| A fix to `trading` waits 24 hours; there is no pause | A bug stays usable during the wait | Tests before deploy |
+| The `trading` admin key leaks | New code can take all collateral and the whole vault after 24 hours | Proposal event; traders close and the vault admin withdraws free funds; admin may be a multisig account |
 | `tosbi` quotes for one exchange only | No protection on our positions until `tosbi` changes | Phase 6; test compatibility before deployment (step 2.7) |
 | `tosbi`'s vault is deployed again for our tUSDC | Its testnet protections and capital stay on the old one | Check before phase 6 whether they are still needed |
 | The issuer key leaks from `api` | Anyone can mint tUSDC; needs a new token and contracts | Key lives only in environment variables |

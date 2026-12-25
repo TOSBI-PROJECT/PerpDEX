@@ -16,7 +16,7 @@ Stellar testnet only. **Proposed**, except hosting and anything that cites a `D-
 
 | Role | Does |
 | --- | --- |
-| Admin | `set_trading`, `deposit`, `withdraw` on the vault |
+| Admin | `set_trading`, `deposit`, `withdraw` on the vault; upgrades of `trading` |
 | Keeper | Pays fees for trigger transactions; no special rights |
 | Token issuer | Issues test tUSDC; the faucet signs with its key |
 | `tosbi` admin | Deploys `tosbi`'s vault again with our token and `trading` address |
@@ -28,7 +28,7 @@ Stellar testnet only. **Proposed**, except hosting and anything that cites a `D-
    adds a trustline and receives 600,000 tUSDC.
 2. `stellar contract build`
 3. Deploy `vault(admin, token)`.
-4. Deploy `trading(token, vault, oracle, oi_cap)` with `oi_cap` = 100,000 tUSDC
+4. Deploy `trading(admin, token, vault, oracle, oi_cap)` with `oi_cap` = 100,000 tUSDC
    (one value, applied to each market and side). Note the ledger of the first
    contract deployment as `START_LEDGER`.
 5. `vault.set_trading(trading)`, then `vault.deposit` 600,000 tUSDC.
@@ -37,8 +37,8 @@ Stellar testnet only. **Proposed**, except hosting and anything that cites a `D-
 - Traders get tUSDC from our faucet: 1,000 per request, only below a 1,000 balance.
 - Reflector testnet, as listed in the `tosbi` TDD:
   `CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63`.
-- There is no upgrade path: a contract fix means new contracts, lost open
-  positions and a new `tosbi` approval.
+- `trading` is upgraded through its 24-hour timelock (D-21) and keeps its
+  address and positions. `vault` has no upgrade path.
 
 ## Integrating `tosbi` (plan phase 6)
 
