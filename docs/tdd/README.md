@@ -46,10 +46,10 @@ investors, borrowing fee, partial close, mainnet.
 | --- | --- |
 | Position | An open bet that a price goes up (long) or down (short) |
 | Collateral | What the trader puts in; the most they can lose, apart from fees |
-| Leverage | Multiplier: 100 collateral at 10x is a position of size 1,000 |
-| Size | Position value in tUSDC (`collateral x leverage`) |
+| Leverage | Multiplier: 100 collateral at 10x is a position of notional 1,000 |
+| Notional | Position value in tUSDC (`collateral x leverage`) |
 | Quantity | Position in asset units; `tosbi` calls this `size` |
 | Liquidation | Forced close of a position that lost 90% of its collateral |
 | Vault | Pool that pays winners and receives from losers |
-| Open interest | Total size of open positions |
+| Open interest | Total notional of open positions |
 | UNIT | `10^7`, the scale of all amounts and prices |

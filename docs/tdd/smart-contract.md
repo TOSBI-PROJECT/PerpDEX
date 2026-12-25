@@ -45,8 +45,8 @@ else is fixed at deployment.
 | Function | Auth |
 | --- | --- |
 | `__constructor(admin, token, vault, oracle, oi_cap)` | deployer |
-| `open_market(trader, asset, direction, collateral, leverage, acceptable_price: Option<i128>) -> BytesN<32>` | `trader` |
-| `close_market(position_id, acceptable_price: Option<i128>)` | owner |
+| `open_position(trader, asset, direction, collateral, leverage, acceptable_price: Option<i128>) -> BytesN<32>` | `trader` |
+| `close_position(position_id, acceptable_price: Option<i128>)` | owner |
 | `liquidate(position_id)` | anyone |
 | `get_position(position_id) -> Position` | view |
 | `place_limit(trader, asset, direction, collateral, leverage, limit_price) -> u64` | `trader` |
@@ -62,7 +62,8 @@ Errors: `CollateralTooSmall`, `InvalidAmount`, `InvalidLeverage`, `UnknownMarket
 `PriceUnavailable`, `PriceStale`, `PriceNotAcceptable`, `OpenInterestExceeded`,
 `PositionNotFound`, `PositionNotOpen`, `OrderNotPending`, `TriggerNotReached`,
 `InvalidTrigger`, `NotLiquidatable`, `PositionLiquidatable`,
-`NoPendingUpgrade`, `Timelocked`.
+`NoPendingUpgrade`, `Timelocked`, `InsufficientLiquidity` (= 16, the vault cannot
+reserve the notional).
 
 ### Upgrades (D-21)
 
@@ -80,14 +81,26 @@ Errors: `CollateralTooSmall`, `InvalidAmount`, `InvalidLeverage`, `UnknownMarket
 - `acceptable_price` is optional; empty means any price. Opening a long and
   closing a short need `price <= acceptable_price`; opening a short and closing a
   long need `price >= acceptable_price` (D-13).
-- While a position is liquidatable, `close_market` and `execute_tp_sl` are
+- While a position is liquidatable, `close_position` and `execute_tp_sl` are
   refused: liquidation wins (D-5).
+- Approved 2026-12-25:
+  - `open_position` takes `leverage: u32` and returns `Result<BytesN<32>, Error>`;
+    `close_position` returns `Result<(), Error>`.
+  - Open: the trader sends `collateral` to `trading` and the fee to `vault`, then
+    `trading` calls `reserve(notional)`.
+  - Close: `pay = max(payout - collateral, 0)`; `trading` calls
+    `settle(trader, notional, pay)`, sends the trader `payout - pay` and sends the
+    vault the rest of the collateral.
+  - `trading` calls `vault` through a `contractclient` trait.
+  - Stored position: `PositionRecord { position: Position, collateral, leverage }`.
+    The notional is computed, not stored.
+  - `NextPosition` starts so that the first id is 1.
 
 ### Limit orders
 
 - `place_limit` takes collateral plus the opening fee and stores both.
   `execute_limit` sends the fee to the vault; `cancel_limit` returns both (D-4).
-- A size above the open interest cap is refused at placement. The cap is checked
+- A notional above the open interest cap is refused at placement. The cap is checked
   again on execution; if that side is full, the order stays pending (D-15).
 - **Proposed:** a long fires when the price is at or below `limit_price`, a short
   when at or above. It opens at the current oracle price.
@@ -106,10 +119,8 @@ Errors: `CollateralTooSmall`, `InvalidAmount`, `InvalidLeverage`, `UnknownMarket
 
 | Event | Fields | Emitted on |
 | --- | --- | --- |
-| `PositionOpened` | position_id, trader, asset, direction, collateral, leverage, size, quantity, entry_price | market open, limit execution |
-| `PositionClosed` | position_id (topic), close_price, close_ts, status | every ended position, liquidation included |
-| `PositionSettled` | position_id, trader, pnl, payout, reason (manual, take profit, stop loss) | manual close, TP/SL |
-| `PositionLiquidated` | position_id, trader, pnl | liquidation; the payout is always 0 |
+| `PositionOpened` | position_id, trader, asset, direction, collateral, leverage, notional, quantity, entry_price | market open, limit execution |
+| `PositionClosed` | position_id (topic), close_price, close_ts, status, pnl, payout, reason | every ended position, liquidation included |
 | `OrderPlaced` | order_id, trader, asset, direction, collateral, open_fee, leverage, limit_price | limit order placed |
 | `OrderCancelled` | order_id | limit order cancelled |
 | `OrderExecuted` | order_id, position_id | limit order executed |
@@ -117,9 +128,9 @@ Errors: `CollateralTooSmall`, `InvalidAmount`, `InvalidLeverage`, `UnknownMarket
 
 - On liquidation, `pnl` is the loss at the price used to liquidate (for example
   -95 on 100 collateral), not the whole collateral.
-- `PositionClosed` keeps the `mock-perpdex` layout (`position_id: BytesN<32>`,
-  `close_price: i128`, `close_ts: u64`, `status: PositionStatus`), although
-  `tosbi` reads no events, only `get_position`.
+- `reason` is `Manual = 0, TakeProfit = 1, StopLoss = 2, Liquidation = 3`.
+- One event ends a position (approved 2026-12-25, D-14). `tosbi` reads no
+  events, only `get_position`, so the `mock-perpdex` event layout is not kept.
 
 ### Storage
 
@@ -128,7 +139,7 @@ Errors: `CollateralTooSmall`, `InvalidAmount`, `InvalidLeverage`, `UnknownMarket
 | `Config` | instance | admin, token, vault, oracle, open interest cap |
 | `PendingUpgrade` | instance | wasm hash and the time it can run |
 | `NextPosition`, `NextOrder` | instance | counters |
-| `OpenInterest(asset, direction)` | instance | total open size |
+| `OpenInterest(asset, direction)` | instance | total open notional |
 | `Position(id)` | persistent | position, kept after close |
 | `Order(u64)` | persistent | limit order |
 
@@ -162,7 +173,7 @@ pub struct Position {
 ```
 
 This is what `get_position` returns; the stored record also holds collateral,
-leverage, size in tUSDC, take profit and stop loss.
+leverage, take profit and stop loss (the last two from step 2.6).
 
 Rules from the `tosbi` TDD:
 
@@ -179,11 +190,11 @@ Rules from the `tosbi` TDD:
 
 ## Money rules
 
-- `size = collateral x leverage`
-- `quantity = size x UNIT / entry_price`
-- `pnl = size x (price - entry_price) / entry_price`, reversed for a short
-- Profit is at most `size`.
-- Fee: 0.1% of size on open (paid on top of collateral) and 0.1% on close (taken
+- `notional = collateral x leverage`
+- `quantity = notional x UNIT / entry_price`
+- `pnl = notional x (price - entry_price) / entry_price`, reversed for a short
+- Profit is at most `notional`.
+- Fee: 0.1% of notional on open (paid on top of collateral) and 0.1% on close (taken
   from the payout, never more than the payout; a guard only, unreachable since
   D-5).
 - `payout = max(collateral + pnl, 0) - closing fee`
@@ -193,5 +204,5 @@ Rules from the `tosbi` TDD:
   - Short: `price >= entry x (1 + 0.9 / leverage)`
 - Integers only; rounding favors the vault (profit down, loss and fee up).
 
-Example: long XLM, 100 collateral, 10x, entry 0.40: size 1,000, quantity 2,500
+Example: long XLM, 100 collateral, 10x, entry 0.40: notional 1,000, quantity 2,500
 XLM. At 0.44 the profit is 100. At 0.364 it is liquidatable.

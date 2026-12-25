@@ -62,7 +62,7 @@ flowchart LR
 - `trading` holds the collateral of open positions, and the collateral and
   opening fee of pending limit orders.
 - `vault` holds only its own money and pays profit straight to the trader.
-- Opening a position sets aside the largest possible profit (the size) in the
+- Opening a position sets aside the largest possible profit (the notional) in the
   vault. Without enough free money the position cannot open.
 
 ## Flows
@@ -75,13 +75,13 @@ sequenceDiagram
     participant T as trading
     participant O as Reflector
     participant V as vault
-    Trader->>T: open_market
+    Trader->>T: open_position
     T->>O: get price
     O-->>T: price, time
     T->>T: check price age, acceptable price, open interest cap
     Trader->>T: collateral + opening fee
     T->>V: opening fee
-    T->>V: reserve(size)
+    T->>V: reserve(notional)
     T-->>Trader: position id
 ```
 
@@ -94,17 +94,17 @@ sequenceDiagram
     actor Trader
     participant T as trading
     participant V as vault
-    Trader->>T: close_market
+    Trader->>T: close_position
     T->>T: price, profit or loss, fee
     alt profit
         T->>Trader: collateral - closing fee
         T->>V: closing fee
-        T->>V: settle(trader, size, profit)
+        T->>V: settle(trader, notional, profit)
         V->>Trader: profit
     else loss
         T->>Trader: remainder after loss and fee
         T->>V: loss + fee
-        T->>V: settle(trader, size, 0)
+        T->>V: settle(trader, notional, 0)
     end
 ```
 
@@ -126,7 +126,7 @@ sequenceDiagram
     K->>T: execute_limit
     T->>T: check price again
     T->>V: opening fee
-    T->>V: reserve(size)
+    T->>V: reserve(notional)
 ```
 
 A failed execution leaves the order pending; the trader can cancel and get the
@@ -135,7 +135,7 @@ money back.
 ### Liquidation
 
 The keeper calls `liquidate`. `trading` checks the 90% loss, sends all the
-collateral to the vault and calls `settle(trader, size, 0)`.
+collateral to the vault and calls `settle(trader, notional, 0)`.
 
 ### Live updates
 

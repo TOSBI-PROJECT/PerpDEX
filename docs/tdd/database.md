@@ -29,7 +29,7 @@ CREATE TABLE positions (
   direction     TEXT NOT NULL CHECK (direction IN ('long','short')),
   collateral    NUMERIC(39,0) NOT NULL,
   leverage      SMALLINT NOT NULL,
-  size          NUMERIC(39,0) NOT NULL,
+  notional      NUMERIC(39,0) NOT NULL,
   quantity      NUMERIC(39,0) NOT NULL,
   entry_price   NUMERIC(39,0) NOT NULL,
   take_profit   NUMERIC(39,0),
@@ -79,7 +79,7 @@ CREATE TABLE keeper_heartbeat (
 );
 ```
 
-- On liquidation the indexer takes `pnl` from `PositionLiquidated` and sets
+- On liquidation the indexer takes `pnl` from `PositionClosed` and sets
   `payout = 0` and `close_reason = 'liquidation'`.
 - `execute_limit` must emit `PositionOpened` before `OrderExecuted`, or the
   `orders.position_id` reference fails.

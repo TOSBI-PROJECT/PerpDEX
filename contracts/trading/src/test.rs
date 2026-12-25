@@ -1,24 +1,27 @@
 use soroban_sdk::{
     contract, contractimpl, contracttype, symbol_short,
-    testutils::{Address as _, Ledger as _},
-    Address, Env, Symbol,
+    testutils::{storage::Persistent as _, Address as _, Events as _, Ledger as _},
+    token::{StellarAssetClient, TokenClient},
+    Address, BytesN, Env, Event as _, Symbol,
 };
+use vault::{Vault, VaultClient};
 
 use crate::{
-    fee, is_liquidatable, payout, pnl, price::price, quantity, size, Config, Direction, Error, Key,
-    PositionStatus, Trading,
+    fee, is_liquidatable, notional, payout, pnl, price::price, quantity, CloseReason, Config,
+    Direction, Error, Key, Position, PositionClosed, PositionOpened, PositionRecord,
+    PositionStatus, Trading, TradingClient,
 };
 
 const NOW: u64 = 1_000_000;
 const UNIT: i128 = 10_000_000; // 1.0 with 7 decimals
 
 #[test]
-fn size_is_collateral_times_leverage() {
-    assert_eq!(size(100 * UNIT, 10), 1_000 * UNIT);
+fn notional_is_collateral_times_leverage() {
+    assert_eq!(notional(100 * UNIT, 10), 1_000 * UNIT);
 }
 
 #[test]
-fn quantity_is_size_in_asset_units() {
+fn quantity_is_notional_in_asset_units() {
     assert_eq!(quantity(1_000 * UNIT, 4_000_000), 2_500 * UNIT);
 }
 
@@ -58,9 +61,9 @@ fn liquidatable_from_exactly_90_percent_loss() {
 // 10x at 0.40: the liquidation price is 0.364 for a long and 0.436 for a short.
 #[test]
 fn liquidation_price_boundaries() {
-    let (collateral, size, entry) = (100 * UNIT, 1_000 * UNIT, 4_000_000);
+    let (collateral, notional, entry) = (100 * UNIT, 1_000 * UNIT, 4_000_000);
     let liquidated =
-        |direction, price| is_liquidatable(collateral, pnl(direction, size, entry, price));
+        |direction, price| is_liquidatable(collateral, pnl(direction, notional, entry, price));
 
     assert!(!liquidated(Direction::Long, 3_640_001));
     assert!(liquidated(Direction::Long, 3_640_000));
@@ -83,25 +86,34 @@ fn fee_rounds_up() {
 
 #[test]
 fn long_pnl_follows_the_price() {
-    let (size, entry) = (1_000 * UNIT, 4_000_000);
+    let (notional, entry) = (1_000 * UNIT, 4_000_000);
 
-    assert_eq!(pnl(Direction::Long, size, entry, 4_400_000), 100 * UNIT);
-    assert_eq!(pnl(Direction::Long, size, entry, 3_640_000), -90 * UNIT);
+    assert_eq!(pnl(Direction::Long, notional, entry, 4_400_000), 100 * UNIT);
+    assert_eq!(pnl(Direction::Long, notional, entry, 3_640_000), -90 * UNIT);
 }
 
 #[test]
 fn short_pnl_is_reversed() {
-    let (size, entry) = (1_000 * UNIT, 4_000_000);
+    let (notional, entry) = (1_000 * UNIT, 4_000_000);
 
-    assert_eq!(pnl(Direction::Short, size, entry, 3_600_000), 100 * UNIT);
-    assert_eq!(pnl(Direction::Short, size, entry, 4_360_000), -90 * UNIT);
+    assert_eq!(
+        pnl(Direction::Short, notional, entry, 3_600_000),
+        100 * UNIT
+    );
+    assert_eq!(
+        pnl(Direction::Short, notional, entry, 4_360_000),
+        -90 * UNIT
+    );
 }
 
 #[test]
-fn profit_is_capped_at_size() {
-    let size = 1_000 * UNIT;
+fn profit_is_capped_at_notional() {
+    let notional = 1_000 * UNIT;
 
-    assert_eq!(pnl(Direction::Long, size, 4_000_000, 10_000_000), size);
+    assert_eq!(
+        pnl(Direction::Long, notional, 4_000_000, 10_000_000),
+        notional
+    );
 }
 
 // 10 x 1/3 is 3.33: a profit becomes 3, a loss becomes 4.
@@ -299,4 +311,529 @@ fn enum_numbers_match_tosbi() {
     assert_eq!(PositionStatus::Opened as u32, 0);
     assert_eq!(PositionStatus::Closed as u32, 1);
     assert_eq!(PositionStatus::Liquidated as u32, 2);
+}
+
+struct Market<'a> {
+    trading: TradingClient<'a>,
+    vault: VaultClient<'a>,
+    token: TokenClient<'a>,
+    trader: Address,
+    oracle: MockOracleClient<'a>,
+}
+
+/// XLM at 0.40, a vault holding 10_000 tUSDC and a trader holding 1_000 tUSDC.
+fn market(env: &Env) -> Market<'_> {
+    market_with_cap(env, 100_000 * UNIT)
+}
+
+fn market_with_cap(env: &Env, oi_cap: i128) -> Market<'_> {
+    env.mock_all_auths();
+    env.ledger().set_timestamp(NOW);
+    let admin = Address::generate(env);
+    let trader = Address::generate(env);
+    let token = env
+        .register_stellar_asset_contract_v2(Address::generate(env))
+        .address();
+    let oracle = env.register(MockOracle, ());
+    MockOracleClient::new(env, &oracle).set(&symbol_short!("XLM"), &40_000_000_000_000, &NOW);
+
+    let vault = VaultClient::new(env, &env.register(Vault, (admin.clone(), token.clone())));
+    let trading = env.register(
+        Trading,
+        (
+            admin.clone(),
+            token.clone(),
+            vault.address.clone(),
+            oracle.clone(),
+            oi_cap,
+        ),
+    );
+    vault.set_trading(&trading);
+
+    let mint = StellarAssetClient::new(env, &token);
+    mint.mint(&admin, &(10_000 * UNIT));
+    mint.mint(&trader, &(1_000 * UNIT));
+    vault.deposit(&(10_000 * UNIT));
+
+    Market {
+        trading: TradingClient::new(env, &trading),
+        vault,
+        token: TokenClient::new(env, &token),
+        trader,
+        oracle: MockOracleClient::new(env, &oracle),
+    }
+}
+
+// Notional 1_000, fee 1: the collateral stays in `trading`, the fee goes to the vault.
+#[test]
+fn open_long_moves_collateral_and_fee_and_reserves_notional() {
+    let env = Env::default();
+    let m = market(&env);
+
+    m.trading.open_position(
+        &m.trader,
+        &symbol_short!("XLM"),
+        &Direction::Long,
+        &(100 * UNIT),
+        &10,
+        &None,
+    );
+
+    assert_eq!(m.token.balance(&m.trader), 899 * UNIT);
+    assert_eq!(m.token.balance(&m.trading.address), 100 * UNIT);
+    assert_eq!(m.vault.balances(), (10_001 * UNIT, 1_000 * UNIT));
+}
+
+fn open(m: &Market<'_>, direction: Direction) -> BytesN<32> {
+    m.trading.open_position(
+        &m.trader,
+        &symbol_short!("XLM"),
+        &direction,
+        &(100 * UNIT),
+        &10,
+        &None,
+    )
+}
+
+/// The counter sits big-endian in the last 8 bytes, as in the mock.
+fn position_id(env: &Env, n: u64) -> BytesN<32> {
+    let mut bytes = [0; 32];
+    bytes[24..].copy_from_slice(&n.to_be_bytes());
+    BytesN::from_array(env, &bytes)
+}
+
+#[test]
+fn open_position_stores_the_position_under_increasing_ids() {
+    let env = Env::default();
+    let m = market(&env);
+
+    let first = open(&m, Direction::Long);
+    let second = open(&m, Direction::Short);
+
+    assert_eq!(first, position_id(&env, 1));
+    assert_eq!(second, position_id(&env, 2));
+    let stored: Option<PositionRecord> = env.as_contract(&m.trading.address, || {
+        env.storage().persistent().get(&Key::Position(first))
+    });
+    assert_eq!(
+        stored,
+        Some(PositionRecord {
+            position: Position {
+                owner: m.trader,
+                asset: symbol_short!("XLM"),
+                direction: Direction::Long,
+                size: 2_500 * UNIT,
+                entry_price: 4_000_000,
+                mark_price: 4_000_000,
+                status: PositionStatus::Opened,
+                open_ts: NOW,
+                close_price: None,
+                close_ts: None,
+            },
+            collateral: 100 * UNIT,
+            leverage: 10,
+        })
+    );
+}
+
+// D-1: 30 days at one ledger every 5 seconds.
+#[test]
+fn open_position_keeps_the_position_for_30_days() {
+    let env = Env::default();
+    let m = market(&env);
+
+    let id = open(&m, Direction::Long);
+
+    let ttl = env.as_contract(&m.trading.address, || {
+        env.storage().persistent().get_ttl(&Key::Position(id))
+    });
+    assert_eq!(ttl, 30 * 17_280);
+}
+
+/// Opens an XLM position (price 0.40) and returns the contract's answer.
+fn try_open(
+    m: &Market<'_>,
+    direction: Direction,
+    collateral: i128,
+    leverage: u32,
+    acceptable_price: Option<i128>,
+) -> Result<(), Error> {
+    match m.trading.try_open_position(
+        &m.trader,
+        &symbol_short!("XLM"),
+        &direction,
+        &collateral,
+        &leverage,
+        &acceptable_price,
+    ) {
+        Ok(_) => Ok(()),
+        Err(error) => Err(error.unwrap()),
+    }
+}
+
+#[test]
+fn open_position_needs_at_least_10_tusdc() {
+    let env = Env::default();
+    let m = market(&env);
+
+    assert_eq!(
+        try_open(&m, Direction::Long, 10 * UNIT - 1, 10, None),
+        Err(Error::CollateralTooSmall)
+    );
+    assert_eq!(
+        try_open(&m, Direction::Long, -100 * UNIT, 10, None),
+        Err(Error::CollateralTooSmall)
+    );
+    assert_eq!(try_open(&m, Direction::Long, 10 * UNIT, 10, None), Ok(()));
+}
+
+#[test]
+fn open_position_takes_leverage_from_1_to_20() {
+    let env = Env::default();
+    let m = market(&env);
+
+    for leverage in [0, 21] {
+        assert_eq!(
+            try_open(&m, Direction::Long, 100 * UNIT, leverage, None),
+            Err(Error::InvalidLeverage)
+        );
+    }
+    for leverage in [1, 20] {
+        assert_eq!(
+            try_open(&m, Direction::Long, 100 * UNIT, leverage, None),
+            Ok(())
+        );
+    }
+}
+
+// D-13: a long buys, so it refuses a price above the limit.
+#[test]
+fn open_long_refuses_a_price_above_the_acceptable_price() {
+    let env = Env::default();
+    let m = market(&env);
+
+    assert_eq!(
+        try_open(&m, Direction::Long, 100 * UNIT, 10, Some(3_999_999)),
+        Err(Error::PriceNotAcceptable)
+    );
+    assert_eq!(
+        try_open(&m, Direction::Long, 100 * UNIT, 10, Some(4_000_000)),
+        Ok(())
+    );
+}
+
+// D-13: a short sells, so it refuses a price below the limit.
+#[test]
+fn open_short_refuses_a_price_below_the_acceptable_price() {
+    let env = Env::default();
+    let m = market(&env);
+
+    assert_eq!(
+        try_open(&m, Direction::Short, 100 * UNIT, 10, Some(4_000_001)),
+        Err(Error::PriceNotAcceptable)
+    );
+    assert_eq!(
+        try_open(&m, Direction::Short, 100 * UNIT, 10, Some(4_000_000)),
+        Ok(())
+    );
+}
+
+#[test]
+fn open_position_refuses_a_stale_price() {
+    let env = Env::default();
+    let m = market(&env);
+    env.ledger().set_timestamp(NOW + 601);
+
+    assert_eq!(
+        try_open(&m, Direction::Long, 100 * UNIT, 10, None),
+        Err(Error::PriceStale)
+    );
+}
+
+// D-15 area: the cap counts notional, separately for each side.
+#[test]
+fn open_position_stops_at_the_open_interest_cap_of_its_side() {
+    let env = Env::default();
+    let m = market_with_cap(&env, 3_000 * UNIT);
+
+    assert_eq!(try_open(&m, Direction::Long, 100 * UNIT, 20, None), Ok(()));
+    assert_eq!(try_open(&m, Direction::Long, 100 * UNIT, 10, None), Ok(()));
+    assert_eq!(
+        try_open(&m, Direction::Long, 10 * UNIT, 1, None),
+        Err(Error::OpenInterestExceeded)
+    );
+    assert_eq!(try_open(&m, Direction::Short, 100 * UNIT, 20, None), Ok(()));
+}
+
+// The vault holds 10_000 and a notional of 12_000 could not be paid out.
+#[test]
+fn open_position_needs_free_funds_in_the_vault() {
+    let env = Env::default();
+    let m = market(&env);
+
+    assert_eq!(
+        try_open(&m, Direction::Long, 600 * UNIT, 20, None),
+        Err(Error::InsufficientLiquidity)
+    );
+    assert_eq!(m.token.balance(&m.trader), 1_000 * UNIT);
+    assert_eq!(m.vault.balances(), (10_000 * UNIT, 0));
+}
+
+#[test]
+fn open_position_publishes_event() {
+    let env = Env::default();
+    let m = market(&env);
+
+    let id = open(&m, Direction::Long);
+
+    // The token and the vault publish their own events in the same call.
+    assert_eq!(
+        env.events().all().filter_by_contract(&m.trading.address),
+        [PositionOpened {
+            position_id: id,
+            trader: m.trader,
+            asset: symbol_short!("XLM"),
+            direction: Direction::Long,
+            collateral: 100 * UNIT,
+            leverage: 10,
+            notional: 1_000 * UNIT,
+            quantity: 2_500 * UNIT,
+            entry_price: 4_000_000,
+        }
+        .to_xdr(&env, &m.trading.address)]
+    );
+}
+
+/// Opens 100 tUSDC at 10x at 0.40, then moves XLM to `price` (14 decimals) and closes.
+/// Opening costs the trader 101 (leaving 899); the vault holds 10_001 and reserves 1_000.
+fn open_then_close(m: &Market<'_>, direction: Direction, price: i128) -> BytesN<32> {
+    let id = open(m, direction);
+    m.oracle.set(&symbol_short!("XLM"), &price, &NOW);
+    m.trading.close_position(&id, &None);
+    id
+}
+
+// Profit 100, fee 1: payout 199, of which the vault pays 99.
+#[test]
+fn close_long_in_profit_pays_from_the_vault() {
+    let env = Env::default();
+    let m = market(&env);
+
+    open_then_close(&m, Direction::Long, 44_000_000_000_000);
+
+    assert_eq!(m.token.balance(&m.trader), 1_098 * UNIT);
+    assert_eq!(m.token.balance(&m.trading.address), 0);
+    assert_eq!(m.vault.balances(), (9_902 * UNIT, 0));
+}
+
+// Loss 50, fee 1: payout 49, the other 51 of the collateral goes to the vault.
+#[test]
+fn close_long_at_a_loss_sends_the_rest_to_the_vault() {
+    let env = Env::default();
+    let m = market(&env);
+
+    open_then_close(&m, Direction::Long, 38_000_000_000_000);
+
+    assert_eq!(m.token.balance(&m.trader), 948 * UNIT);
+    assert_eq!(m.token.balance(&m.trading.address), 0);
+    assert_eq!(m.vault.balances(), (10_052 * UNIT, 0));
+}
+
+// At 1.00 the raw profit is 1_500; it is capped at the notional, 1_000.
+#[test]
+fn close_long_caps_the_profit_at_the_notional() {
+    let env = Env::default();
+    let m = market(&env);
+
+    open_then_close(&m, Direction::Long, 100_000_000_000_000);
+
+    assert_eq!(m.token.balance(&m.trader), 1_998 * UNIT);
+    assert_eq!(m.token.balance(&m.trading.address), 0);
+    assert_eq!(m.vault.balances(), (9_002 * UNIT, 0));
+}
+
+#[test]
+fn close_short_in_profit_when_the_price_falls() {
+    let env = Env::default();
+    let m = market(&env);
+
+    open_then_close(&m, Direction::Short, 36_000_000_000_000);
+
+    assert_eq!(m.token.balance(&m.trader), 1_098 * UNIT);
+    assert_eq!(m.vault.balances(), (9_902 * UNIT, 0));
+}
+
+#[test]
+fn close_position_records_how_it_ended() {
+    let env = Env::default();
+    let m = market(&env);
+
+    let id = open_then_close(&m, Direction::Long, 44_000_000_000_000);
+
+    let record: PositionRecord = env
+        .as_contract(&m.trading.address, || {
+            env.storage().persistent().get(&Key::Position(id))
+        })
+        .unwrap();
+    assert_eq!(record.position.status, PositionStatus::Closed);
+    assert_eq!(record.position.close_price, Some(4_400_000));
+    assert_eq!(record.position.close_ts, Some(NOW));
+}
+
+#[test]
+fn close_position_frees_open_interest() {
+    let env = Env::default();
+    let m = market_with_cap(&env, 1_000 * UNIT);
+
+    open_then_close(&m, Direction::Long, 40_000_000_000_000);
+
+    assert_eq!(try_open(&m, Direction::Long, 100 * UNIT, 10, None), Ok(()));
+}
+
+#[test]
+fn close_position_requires_the_owner_signature() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open(&m, Direction::Long);
+
+    m.trading.close_position(&id, &None);
+    assert!(env.auths().iter().any(|(signer, _)| *signer == m.trader));
+
+    let second = open(&m, Direction::Long);
+    env.set_auths(&[]);
+    assert!(m.trading.try_close_position(&second, &None).is_err());
+}
+
+fn try_close(m: &Market<'_>, id: &BytesN<32>, acceptable_price: Option<i128>) -> Result<(), Error> {
+    match m.trading.try_close_position(id, &acceptable_price) {
+        Ok(_) => Ok(()),
+        Err(error) => Err(error.unwrap()),
+    }
+}
+
+#[test]
+fn close_position_refuses_an_unknown_id() {
+    let env = Env::default();
+    let m = market(&env);
+
+    assert_eq!(
+        try_close(&m, &position_id(&env, 1), None),
+        Err(Error::PositionNotFound)
+    );
+}
+
+// Closing twice would pay the trader twice.
+#[test]
+fn close_position_works_only_once() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open(&m, Direction::Long);
+    open(&m, Direction::Long); // its collateral and reserve must stay untouched
+
+    assert_eq!(try_close(&m, &id, None), Ok(()));
+    assert_eq!(try_close(&m, &id, None), Err(Error::PositionNotOpen));
+    assert_eq!(m.token.balance(&m.trading.address), 100 * UNIT);
+}
+
+// D-13: closing a long sells, so it refuses a price below the limit.
+#[test]
+fn close_long_refuses_a_price_below_the_acceptable_price() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open(&m, Direction::Long);
+
+    assert_eq!(
+        try_close(&m, &id, Some(4_000_001)),
+        Err(Error::PriceNotAcceptable)
+    );
+    assert_eq!(try_close(&m, &id, Some(4_000_000)), Ok(()));
+}
+
+// D-13: closing a short buys, so it refuses a price above the limit.
+#[test]
+fn close_short_refuses_a_price_above_the_acceptable_price() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open(&m, Direction::Short);
+
+    assert_eq!(
+        try_close(&m, &id, Some(3_999_999)),
+        Err(Error::PriceNotAcceptable)
+    );
+    assert_eq!(try_close(&m, &id, Some(4_000_000)), Ok(()));
+}
+
+// D-5: at 90% loss only liquidation may end the position.
+#[test]
+fn close_position_is_refused_while_liquidatable() {
+    let env = Env::default();
+    let m = market(&env);
+    let long = open(&m, Direction::Long);
+    let short = open(&m, Direction::Short);
+    let xlm = symbol_short!("XLM");
+
+    m.oracle.set(&xlm, &36_400_000_000_000, &NOW);
+    assert_eq!(try_close(&m, &long, None), Err(Error::PositionLiquidatable));
+    m.oracle.set(&xlm, &43_600_000_000_000, &NOW);
+    assert_eq!(
+        try_close(&m, &short, None),
+        Err(Error::PositionLiquidatable)
+    );
+    // One step inside the limit, the owner can still close.
+    m.oracle.set(&xlm, &36_400_010_000_000, &NOW);
+    assert_eq!(try_close(&m, &long, None), Ok(()));
+}
+
+// Profit 100, fee 1: one event says how the position ended.
+#[test]
+fn close_position_publishes_event() {
+    let env = Env::default();
+    let m = market(&env);
+
+    let id = open_then_close(&m, Direction::Long, 44_000_000_000_000);
+
+    assert_eq!(
+        env.events().all().filter_by_contract(&m.trading.address),
+        [PositionClosed {
+            position_id: id,
+            close_price: 4_400_000,
+            close_ts: NOW,
+            status: PositionStatus::Closed,
+            pnl: 100 * UNIT,
+            payout: 199 * UNIT,
+            reason: CloseReason::Manual,
+        }
+        .to_xdr(&env, &m.trading.address)]
+    );
+}
+
+// The indexer decodes these numbers.
+#[test]
+fn close_reason_numbers_are_fixed() {
+    assert_eq!(CloseReason::Manual as u32, 0);
+    assert_eq!(CloseReason::TakeProfit as u32, 1);
+    assert_eq!(CloseReason::StopLoss as u32, 2);
+    assert_eq!(CloseReason::Liquidation as u32, 3);
+}
+
+#[test]
+fn open_position_requires_the_trader_signature() {
+    let env = Env::default();
+    let m = market(&env);
+
+    open(&m, Direction::Long);
+    assert!(env.auths().iter().any(|(signer, _)| *signer == m.trader));
+
+    env.set_auths(&[]);
+    assert!(m
+        .trading
+        .try_open_position(
+            &m.trader,
+            &symbol_short!("XLM"),
+            &Direction::Long,
+            &(100 * UNIT),
+            &10,
+            &None,
+        )
+        .is_err());
 }

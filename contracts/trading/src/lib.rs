@@ -1,9 +1,18 @@
 #![no_std]
-use soroban_sdk::{contract, contracterror, contractimpl, contracttype, Address, Env, Symbol};
+use soroban_sdk::{
+    contract, contractclient, contracterror, contractevent, contractimpl, contracttype, token,
+    Address, BytesN, Env, Symbol,
+};
+
+use crate::price::price;
 
 mod price;
 
 const UNIT: i128 = 10_000_000;
+const MIN_COLLATERAL: i128 = 10 * UNIT;
+const DAY_IN_LEDGERS: u32 = 17_280;
+const TTL_THRESHOLD: u32 = 7 * DAY_IN_LEDGERS;
+const TTL_EXTEND_TO: u32 = 30 * DAY_IN_LEDGERS;
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -18,6 +27,9 @@ pub struct Config {
 #[contracttype]
 pub enum Key {
     Config,
+    NextPosition,
+    Position(BytesN<32>),
+    OpenInterest(Symbol, Direction),
 }
 
 #[contracttype]
@@ -38,6 +50,16 @@ pub enum PositionStatus {
 }
 
 #[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum CloseReason {
+    Manual = 0,
+    TakeProfit = 1,
+    StopLoss = 2,
+    Liquidation = 3,
+}
+
+#[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Position {
     pub owner: Address,
@@ -50,6 +72,39 @@ pub struct Position {
     pub open_ts: u64,
     pub close_price: Option<i128>,
     pub close_ts: Option<u64>,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PositionRecord {
+    pub position: Position,
+    pub collateral: i128,
+    pub leverage: u32,
+}
+
+#[contractevent]
+pub struct PositionOpened {
+    pub position_id: BytesN<32>,
+    pub trader: Address,
+    pub asset: Symbol,
+    pub direction: Direction,
+    pub collateral: i128,
+    pub leverage: u32,
+    pub notional: i128,
+    pub quantity: i128,
+    pub entry_price: i128,
+}
+
+#[contractevent]
+pub struct PositionClosed {
+    #[topic]
+    pub position_id: BytesN<32>,
+    pub status: PositionStatus,
+    pub pnl: i128,
+    pub payout: i128,
+    pub reason: CloseReason,
+    pub close_price: i128,
+    pub close_ts: u64,
 }
 
 #[contracterror]
@@ -71,6 +126,13 @@ pub enum Error {
     InvalidTrigger = 13,
     NotLiquidatable = 14,
     PositionLiquidatable = 15,
+    InsufficientLiquidity = 16,
+}
+
+#[contractclient(name = "VaultClient")]
+pub trait Vault {
+    fn reserve(env: Env, amount: i128);
+    fn settle(env: Env, trader: Address, reserved_amount: i128, pay: i128);
 }
 
 #[contract]
@@ -96,26 +158,164 @@ impl Trading {
         };
         env.storage().instance().set(&Key::Config, &config);
     }
+    pub fn open_position(
+        env: Env,
+        trader: Address,
+        asset: Symbol,
+        direction: Direction,
+        collateral: i128,
+        leverage: u32,
+        acceptable_price: Option<i128>,
+    ) -> Result<BytesN<32>, Error> {
+        if collateral < MIN_COLLATERAL {
+            return Err(Error::CollateralTooSmall);
+        }
+        if !(1..=20).contains(&leverage) {
+            return Err(Error::InvalidLeverage);
+        }
+        trader.require_auth();
+        let config = config(&env);
+        let price = price(&env, &config.oracle, &asset)?;
+        check_price(price, acceptable_price, direction == Direction::Long)?;
+        let notional = notional(collateral, leverage);
+        if update_open_interest(&env, &asset, direction, notional) > config.oi_cap {
+            return Err(Error::OpenInterestExceeded);
+        }
+        token::TokenClient::new(&env, &config.token).transfer(
+            &trader,
+            &env.current_contract_address(),
+            &collateral,
+        );
+        token::TokenClient::new(&env, &config.token).transfer(
+            &trader,
+            &config.vault,
+            &fee(notional),
+        );
+        if VaultClient::new(&env, &config.vault)
+            .try_reserve(&notional)
+            .is_err()
+        {
+            return Err(Error::InsufficientLiquidity);
+        };
+        let record = PositionRecord {
+            position: Position {
+                owner: trader.clone(),
+                asset: asset.clone(),
+                direction,
+                size: quantity(notional, price),
+                entry_price: price,
+                mark_price: price,
+                status: PositionStatus::Opened,
+                open_ts: env.ledger().timestamp(),
+                close_price: None,
+                close_ts: None,
+            },
+            collateral,
+            leverage,
+        };
+        let id = next_position_id(&env);
+        save_position(&env, &id, &record);
+        PositionOpened {
+            position_id: id.clone(),
+            trader,
+            asset,
+            direction,
+            collateral,
+            leverage,
+            notional,
+            quantity: quantity(notional, price),
+            entry_price: price,
+        }
+        .publish(&env);
+        Ok(id)
+    }
+    pub fn close_position(
+        env: Env,
+        position_id: BytesN<32>,
+        acceptable_price: Option<i128>,
+    ) -> Result<(), Error> {
+        let mut record: PositionRecord = env
+            .storage()
+            .persistent()
+            .get(&Key::Position(position_id.clone()))
+            .ok_or(Error::PositionNotFound)?;
+        record.position.owner.require_auth();
+        if record.position.status != PositionStatus::Opened {
+            return Err(Error::PositionNotOpen);
+        }
+        let config = config(&env);
+        let price = price(&env, &config.oracle, &record.position.asset)?;
+        check_price(
+            price,
+            acceptable_price,
+            record.position.direction == Direction::Short,
+        )?;
+        let notional = notional(record.collateral, record.leverage);
+        let fee = fee(notional);
+        let pnl = pnl(
+            record.position.direction,
+            notional,
+            record.position.entry_price,
+            price,
+        );
+        if is_liquidatable(record.collateral, pnl) {
+            return Err(Error::PositionLiquidatable);
+        }
+        let payout = payout(record.collateral, pnl, fee);
+        let pay = (payout - record.collateral).max(0);
+        VaultClient::new(&env, &config.vault).settle(&record.position.owner, &notional, &pay);
+        token::TokenClient::new(&env, &config.token).transfer(
+            &env.current_contract_address(),
+            &record.position.owner,
+            &(payout - pay),
+        );
+        token::TokenClient::new(&env, &config.token).transfer(
+            &env.current_contract_address(),
+            &config.vault,
+            &(record.collateral - payout + pay),
+        );
+        update_open_interest(
+            &env,
+            &record.position.asset,
+            record.position.direction,
+            -notional,
+        );
+        record.position.status = PositionStatus::Closed;
+        record.position.close_price = Some(price);
+        record.position.close_ts = Some(env.ledger().timestamp());
+        save_position(&env, &position_id, &record);
+        PositionClosed {
+            position_id,
+            status: record.position.status,
+            pnl,
+            payout,
+            reason: CloseReason::Manual,
+            close_price: price,
+            close_ts: env.ledger().timestamp(),
+        }
+        .publish(&env);
+        Ok(())
+    }
 }
 
-fn size(collateral: i128, leverage: u32) -> i128 {
+fn notional(collateral: i128, leverage: u32) -> i128 {
     collateral * leverage as i128
 }
 
-fn quantity(size: i128, entry_price: i128) -> i128 {
-    size * UNIT / entry_price
+fn quantity(notional: i128, entry_price: i128) -> i128 {
+    notional * UNIT / entry_price
 }
 
-fn fee(size: i128) -> i128 {
-    (size + 999) / 1_000
+fn fee(notional: i128) -> i128 {
+    (notional + 999) / 1_000
 }
 
-fn pnl(direction: Direction, size: i128, entry_price: i128, price: i128) -> i128 {
+fn pnl(direction: Direction, notional: i128, entry_price: i128, price: i128) -> i128 {
     let diff = match direction {
         Direction::Long => price - entry_price,
         Direction::Short => entry_price - price,
     };
-    (size * diff).div_euclid(entry_price).min(size)
+    (notional * diff).div_euclid(entry_price).min(notional)
 }
 
 fn payout(collateral: i128, pnl: i128, fee: i128) -> i128 {
@@ -124,6 +324,53 @@ fn payout(collateral: i128, pnl: i128, fee: i128) -> i128 {
 
 fn is_liquidatable(collateral: i128, pnl: i128) -> bool {
     -pnl * 10 >= collateral * 9
+}
+
+fn config(env: &Env) -> Config {
+    env.storage()
+        .instance()
+        .extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
+    env.storage().instance().get(&Key::Config).unwrap()
+}
+
+fn check_price(price: i128, limit: Option<i128>, is_buy: bool) -> Result<(), Error> {
+    let Some(limit) = limit else {
+        return Ok(());
+    };
+    if is_buy && price > limit {
+        return Err(Error::PriceNotAcceptable);
+    }
+    if !is_buy && price < limit {
+        return Err(Error::PriceNotAcceptable);
+    }
+    Ok(())
+}
+
+fn update_open_interest(env: &Env, asset: &Symbol, direction: Direction, amount: i128) -> i128 {
+    let key = Key::OpenInterest(asset.clone(), direction);
+    let current = env.storage().instance().get(&key).unwrap_or(0);
+    env.storage().instance().set(&key, &(current + amount));
+    current + amount
+}
+fn save_position(env: &Env, id: &BytesN<32>, record: &PositionRecord) {
+    let key = Key::Position(id.clone());
+    env.storage().persistent().set(&key, record);
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+}
+
+fn next_position_id(env: &Env) -> BytesN<32> {
+    let next: u64 = env
+        .storage()
+        .instance()
+        .get(&Key::NextPosition)
+        .unwrap_or(0)
+        + 1;
+    env.storage().instance().set(&Key::NextPosition, &next);
+    let mut bytes = [0; 32];
+    bytes[24..].copy_from_slice(&next.to_be_bytes());
+    BytesN::from_array(env, &bytes)
 }
 
 #[cfg(test)]

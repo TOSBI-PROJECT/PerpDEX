@@ -10,7 +10,7 @@ Everything here is approved. The exact rules are in the other docs; parts marked
 | Our own small contracts; only `trading` is upgradeable, behind a timelock (D-21) | Fixes keep the address and open positions; learn governance |
 | `trading` holds collateral, `vault` holds its own money | Keeps them apart; practice cross-contract permissions |
 | Market orders fill at once at the Reflector price | No price service of our own |
-| Funds set aside at open, profit capped at size | A position can always be paid |
+| Funds set aside at open, profit capped at notional | A position can always be paid |
 | Limit orders reserve vault funds only on execution | Waiting orders cannot lock the vault |
 | Vault keeps the rest after liquidation | Covers price jumps |
 | Fees on open and close | Vault income; stale-price abuse pays less |
@@ -34,7 +34,7 @@ Everything here is approved. The exact rules are in the other docs; parts marked
 | D-11 | TP/SL is checked against the entry price | Familiar, no price read; a stop loss cannot move into profit |
 | D-12 | An empty TP or SL value clears it | One function, no special values |
 | D-13 | `acceptable_price` is optional | Limit orders cover a fixed entry price |
-| D-14 | Liquidation emits `PositionLiquidated` besides `PositionClosed` | Visible by name; every ended position emits `PositionClosed` |
+| D-14 | One `PositionClosed` ends every position, liquidation included (changed 2026-12-25) | One event updates the whole row |
 | D-15 | A limit order above the cap is refused | It could never execute |
 | D-16 | Keeper order: liquidations, TP/SL, limits; only limits back off | Liquidations protect the vault |
 | D-17 | Lag is the time since last caught up; first run from `START_LEDGER` | No false alarm on a quiet chain |
