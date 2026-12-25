@@ -130,6 +130,21 @@ reserve the notional).
   and executes on the keeper's next run.
 - It stores exactly what is sent, so an empty value clears that setting (D-12).
   The website pre-fills both fields.
+- Approved 2026-12-26:
+  - `set_tp_sl` and `execute_tp_sl` return `Result<(), Error>`.
+  - `PositionRecord` gains `take_profit` and `stop_loss`, both `Option<i128>`.
+  - `set_tp_sl` returns `InvalidTrigger` for a wrong side or a level `<= 0`. A
+    stop loss is wrong when the position would be liquidatable at that price
+    (same function and rounding as `liquidate`).
+  - Long: take profit fires at `price >= level`, stop loss at `price <= level`;
+    reversed for a short.
+  - `execute_tp_sl` checks liquidation first (`PositionLiquidatable`), then the
+    levels (`TriggerNotReached`, also when none is set). It closes at the current
+    oracle price with the closing fee; `reason` is `TakeProfit` or `StopLoss`.
+  - Both refuse an unknown id (`PositionNotFound`) and an ended position
+    (`PositionNotOpen`).
+  - `close_position`, `liquidate` and `execute_tp_sl` end a position through one
+    helper.
 
 ### Events (D-8, D-14)
 

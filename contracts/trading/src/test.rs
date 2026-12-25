@@ -1,6 +1,9 @@
 use soroban_sdk::{
     contract, contractimpl, contracttype, symbol_short,
-    testutils::{storage::Persistent as _, Address as _, Events as _, Ledger as _},
+    testutils::{
+        storage::Persistent as _, Address as _, Events as _, IssuerFlags, Ledger as _,
+        StellarAssetContract,
+    },
     token::{StellarAssetClient, TokenClient},
     Address, BytesN, Env, Event as _, Symbol,
 };
@@ -9,7 +12,8 @@ use vault::{Vault, VaultClient};
 use crate::{
     fee, is_liquidatable, notional, payout, pnl, price::price, quantity, CloseReason, Config,
     Direction, Error, Key, Order, OrderCancelled, OrderExecuted, OrderSetted, Position,
-    PositionClosed, PositionOpened, PositionRecord, PositionStatus, Trading, TradingClient,
+    PositionClosed, PositionOpened, PositionRecord, PositionStatus, TpSlUpdated, Trading,
+    TradingClient,
 };
 
 const NOW: u64 = 1_000_000;
@@ -319,6 +323,7 @@ struct Market<'a> {
     token: TokenClient<'a>,
     trader: Address,
     oracle: MockOracleClient<'a>,
+    asset: StellarAssetContract,
 }
 
 /// XLM at 0.40, a vault holding 10_000 tUSDC and a trader holding 1_000 tUSDC.
@@ -331,9 +336,8 @@ fn market_with_cap(env: &Env, side_cap: i128) -> Market<'_> {
     env.ledger().set_timestamp(NOW);
     let admin = Address::generate(env);
     let trader = Address::generate(env);
-    let token = env
-        .register_stellar_asset_contract_v2(Address::generate(env))
-        .address();
+    let asset = env.register_stellar_asset_contract_v2(Address::generate(env));
+    let token = asset.address();
     let oracle = env.register(MockOracle, ());
     MockOracleClient::new(env, &oracle).set(&symbol_short!("XLM"), &40_000_000_000_000, &NOW);
 
@@ -361,6 +365,7 @@ fn market_with_cap(env: &Env, side_cap: i128) -> Market<'_> {
         token: TokenClient::new(env, &token),
         trader,
         oracle: MockOracleClient::new(env, &oracle),
+        asset,
     }
 }
 
@@ -432,6 +437,8 @@ fn open_position_stores_the_position_under_increasing_ids() {
             },
             collateral: 100 * UNIT,
             leverage: 10,
+            take_profit: None,
+            stop_loss: None,
         })
     );
 }
@@ -953,6 +960,24 @@ fn liquidate_needs_no_signature() {
     assert_eq!(try_liquidate(&m, &id), Ok(()));
 }
 
+// A liquidation pays the trader nothing, so it must not depend on the trader being able to
+// receive: even a transfer of 0 fails to a frozen account (or one without a trustline).
+#[test]
+fn liquidate_does_not_touch_the_trader_account() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open(&m, Direction::Long);
+    m.asset.issuer().set_flag(IssuerFlags::RevocableFlag);
+    StellarAssetClient::new(&env, &m.token.address).set_authorized(&m.trader, &false);
+    assert!(m
+        .token
+        .try_transfer(&m.trading.address, &m.trader, &0)
+        .is_err());
+    set_xlm(&m, 36_400_000_000_000);
+
+    assert_eq!(try_liquidate(&m, &id), Ok(()));
+}
+
 #[test]
 fn liquidate_frees_exposure() {
     let env = Env::default();
@@ -1376,6 +1401,8 @@ fn execute_limit_opens_at_the_current_price() {
             },
             collateral: 100 * UNIT,
             leverage: 10,
+            take_profit: None,
+            stop_loss: None,
         })
     );
 }
@@ -1499,4 +1526,369 @@ fn execute_limit_publishes_position_opened_then_order_executed() {
             .to_xdr(&env, &m.trading.address),
         ]
     );
+}
+
+// TP/SL. Positions are 100 tUSDC at 10x at 0.40: liquidation at 0.364 (long) or 0.436 (short).
+
+fn try_set(
+    m: &Market<'_>,
+    id: &BytesN<32>,
+    take_profit: Option<i128>,
+    stop_loss: Option<i128>,
+) -> Result<(), Error> {
+    match m.trading.try_set_tp_sl(id, &take_profit, &stop_loss) {
+        Ok(_) => Ok(()),
+        Err(error) => Err(error.unwrap()),
+    }
+}
+
+fn levels(env: &Env, m: &Market<'_>, id: &BytesN<32>) -> (Option<i128>, Option<i128>) {
+    let record: PositionRecord = env
+        .as_contract(&m.trading.address, || {
+            env.storage().persistent().get(&Key::Position(id.clone()))
+        })
+        .unwrap();
+    (record.take_profit, record.stop_loss)
+}
+
+// D-12: what is sent is what is stored, so an empty value clears that level.
+#[test]
+fn set_tp_sl_stores_exactly_what_is_sent() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open(&m, Direction::Long);
+
+    m.trading.set_tp_sl(&id, &Some(4_400_000), &Some(3_800_000));
+    assert_eq!(levels(&env, &m, &id), (Some(4_400_000), Some(3_800_000)));
+    m.trading.set_tp_sl(&id, &None, &Some(3_700_000));
+    assert_eq!(levels(&env, &m, &id), (None, Some(3_700_000)));
+    m.trading.set_tp_sl(&id, &None, &None);
+    assert_eq!(levels(&env, &m, &id), (None, None));
+}
+
+#[test]
+fn set_tp_sl_refuses_the_wrong_side_of_the_entry_price() {
+    let env = Env::default();
+    let m = market(&env);
+    let long = open(&m, Direction::Long);
+    let short = open(&m, Direction::Short);
+
+    for (id, take_profit, stop_loss) in [
+        (&long, Some(4_000_000), None),
+        (&long, None, Some(4_000_000)),
+        (&short, Some(4_000_000), None),
+        (&short, None, Some(4_000_000)),
+    ] {
+        assert_eq!(
+            try_set(&m, id, take_profit, stop_loss),
+            Err(Error::InvalidTrigger)
+        );
+    }
+    assert_eq!(try_set(&m, &long, Some(4_000_001), Some(3_999_999)), Ok(()));
+    assert_eq!(
+        try_set(&m, &short, Some(3_999_999), Some(4_000_001)),
+        Ok(())
+    );
+}
+
+// D-11: a stop loss there would never run, because liquidation wins.
+#[test]
+fn set_tp_sl_refuses_a_stop_loss_at_or_beyond_liquidation() {
+    let env = Env::default();
+    let m = market(&env);
+    let long = open(&m, Direction::Long);
+    let short = open(&m, Direction::Short);
+
+    for (id, stop_loss) in [(&long, 3_640_000), (&short, 4_360_000)] {
+        assert_eq!(
+            try_set(&m, id, None, Some(stop_loss)),
+            Err(Error::InvalidTrigger)
+        );
+    }
+    assert_eq!(try_set(&m, &long, None, Some(3_640_001)), Ok(()));
+    assert_eq!(try_set(&m, &short, None, Some(4_359_999)), Ok(()));
+}
+
+#[test]
+fn set_tp_sl_refuses_a_level_that_is_not_positive() {
+    let env = Env::default();
+    let m = market(&env);
+    let long = open(&m, Direction::Long);
+    let short = open(&m, Direction::Short);
+
+    for level in [0, -1] {
+        assert_eq!(
+            try_set(&m, &short, Some(level), None),
+            Err(Error::InvalidTrigger)
+        );
+        assert_eq!(
+            try_set(&m, &long, None, Some(level)),
+            Err(Error::InvalidTrigger)
+        );
+    }
+}
+
+// The pnl of such a level does not fit in i128; it must be refused, not crash.
+#[test]
+fn set_tp_sl_refuses_an_extreme_stop_loss() {
+    let env = Env::default();
+    let m = market(&env);
+    let long = open(&m, Direction::Long);
+    let short = open(&m, Direction::Short);
+
+    for (id, stop_loss) in [(&long, i128::MIN), (&short, i128::MAX)] {
+        assert_eq!(
+            try_set(&m, id, None, Some(stop_loss)),
+            Err(Error::InvalidTrigger)
+        );
+    }
+}
+
+#[test]
+fn set_tp_sl_refuses_an_unknown_or_ended_position() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open(&m, Direction::Long);
+    m.trading.close_position(&id, &None);
+
+    assert_eq!(
+        try_set(&m, &position_id(&env, 99), None, None),
+        Err(Error::PositionNotFound)
+    );
+    assert_eq!(
+        try_set(&m, &id, Some(4_400_000), None),
+        Err(Error::PositionNotOpen)
+    );
+}
+
+#[test]
+fn set_tp_sl_requires_the_owner_signature() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open(&m, Direction::Long);
+
+    m.trading.set_tp_sl(&id, &Some(4_400_000), &None);
+    assert!(env.auths().iter().any(|(signer, _)| *signer == m.trader));
+
+    env.set_auths(&[]);
+    assert!(m
+        .trading
+        .try_set_tp_sl(&id, &Some(4_500_000), &None)
+        .is_err());
+}
+
+// The market is stale and already past the level: both are fine, the keeper handles it.
+#[test]
+fn set_tp_sl_reads_no_price() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open(&m, Direction::Long);
+    set_xlm(&m, 50_000_000_000_000);
+    env.ledger().set_timestamp(NOW + 601);
+
+    assert_eq!(try_set(&m, &id, Some(4_400_000), None), Ok(()));
+}
+
+#[test]
+fn set_tp_sl_publishes_event() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open(&m, Direction::Long);
+
+    m.trading.set_tp_sl(&id, &Some(4_400_000), &None);
+
+    assert_eq!(
+        env.events().all().filter_by_contract(&m.trading.address),
+        [TpSlUpdated {
+            position_id: id,
+            take_profit: Some(4_400_000),
+            stop_loss: None,
+        }
+        .to_xdr(&env, &m.trading.address)]
+    );
+}
+
+// Execution. The market starts at 0.40. A long takes profit at 0.44 and stops at 0.38,
+// a short takes profit at 0.36 and stops at 0.42.
+
+fn try_execute_tp_sl(m: &Market<'_>, id: &BytesN<32>) -> Result<(), Error> {
+    match m.trading.try_execute_tp_sl(id) {
+        Ok(_) => Ok(()),
+        Err(error) => Err(error.unwrap()),
+    }
+}
+
+fn open_with_levels(m: &Market<'_>, direction: Direction) -> BytesN<32> {
+    let id = open(m, direction);
+    let (take_profit, stop_loss) = match direction {
+        Direction::Long => (4_400_000, 3_800_000),
+        Direction::Short => (3_600_000, 4_200_000),
+    };
+    m.trading
+        .set_tp_sl(&id, &Some(take_profit), &Some(stop_loss));
+    id
+}
+
+#[test]
+fn execute_tp_sl_long_fires_at_either_level() {
+    let env = Env::default();
+    let m = market(&env);
+    let first = open_with_levels(&m, Direction::Long);
+    let second = open_with_levels(&m, Direction::Long);
+
+    for price in [43_999_990_000_000, 38_000_010_000_000] {
+        set_xlm(&m, price);
+        assert_eq!(try_execute_tp_sl(&m, &first), Err(Error::TriggerNotReached));
+    }
+    set_xlm(&m, 44_000_000_000_000);
+    assert_eq!(try_execute_tp_sl(&m, &first), Ok(()));
+    set_xlm(&m, 38_000_000_000_000);
+    assert_eq!(try_execute_tp_sl(&m, &second), Ok(()));
+}
+
+#[test]
+fn execute_tp_sl_short_fires_at_either_level() {
+    let env = Env::default();
+    let m = market(&env);
+    let first = open_with_levels(&m, Direction::Short);
+    let second = open_with_levels(&m, Direction::Short);
+
+    for price in [36_000_010_000_000, 41_999_990_000_000] {
+        set_xlm(&m, price);
+        assert_eq!(try_execute_tp_sl(&m, &first), Err(Error::TriggerNotReached));
+    }
+    set_xlm(&m, 36_000_000_000_000);
+    assert_eq!(try_execute_tp_sl(&m, &first), Ok(()));
+    set_xlm(&m, 42_000_000_000_000);
+    assert_eq!(try_execute_tp_sl(&m, &second), Ok(()));
+}
+
+// The same money as a manual close: profit 100, closing fee 1.
+#[test]
+fn execute_tp_sl_pays_like_a_manual_close() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open_with_levels(&m, Direction::Long);
+    set_xlm(&m, 44_000_000_000_000);
+
+    m.trading.execute_tp_sl(&id);
+
+    assert_eq!(m.token.balance(&m.trader), 1_098 * UNIT);
+    assert_eq!(m.token.balance(&m.trading.address), 0);
+    assert_eq!(m.vault.balances(), (9_902 * UNIT, 0));
+}
+
+#[test]
+fn execute_tp_sl_publishes_take_profit() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open_with_levels(&m, Direction::Long);
+    set_xlm(&m, 44_000_000_000_000);
+
+    m.trading.execute_tp_sl(&id);
+
+    assert_eq!(
+        env.events().all().filter_by_contract(&m.trading.address),
+        [PositionClosed {
+            position_id: id,
+            close_price: 4_400_000,
+            close_ts: NOW,
+            status: PositionStatus::Closed,
+            pnl: 100 * UNIT,
+            payout: 199 * UNIT,
+            reason: CloseReason::TakeProfit,
+        }
+        .to_xdr(&env, &m.trading.address)]
+    );
+}
+
+// The price gapped past the stop loss at 0.38: it closes at the current 0.37.
+#[test]
+fn execute_tp_sl_publishes_stop_loss_at_the_current_price() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open_with_levels(&m, Direction::Long);
+    set_xlm(&m, 37_000_000_000_000);
+
+    m.trading.execute_tp_sl(&id);
+
+    assert_eq!(
+        env.events().all().filter_by_contract(&m.trading.address),
+        [PositionClosed {
+            position_id: id,
+            close_price: 3_700_000,
+            close_ts: NOW,
+            status: PositionStatus::Closed,
+            pnl: -75 * UNIT,
+            payout: 24 * UNIT,
+            reason: CloseReason::StopLoss,
+        }
+        .to_xdr(&env, &m.trading.address)]
+    );
+}
+
+#[test]
+fn execute_tp_sl_needs_a_level() {
+    let env = Env::default();
+    let m = market(&env);
+    let never_set = open(&m, Direction::Long);
+    let cleared = open_with_levels(&m, Direction::Long);
+    m.trading.set_tp_sl(&cleared, &None, &None);
+    set_xlm(&m, 44_000_000_000_000);
+
+    for id in [never_set, cleared] {
+        assert_eq!(try_execute_tp_sl(&m, &id), Err(Error::TriggerNotReached));
+    }
+}
+
+// Executing twice would pay the trader twice.
+#[test]
+fn execute_tp_sl_refuses_an_unknown_or_ended_position() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open_with_levels(&m, Direction::Long);
+    let closed = open_with_levels(&m, Direction::Long);
+    m.trading.close_position(&closed, &None);
+    set_xlm(&m, 44_000_000_000_000);
+
+    assert_eq!(
+        try_execute_tp_sl(&m, &position_id(&env, 99)),
+        Err(Error::PositionNotFound)
+    );
+    assert_eq!(try_execute_tp_sl(&m, &closed), Err(Error::PositionNotOpen));
+    assert_eq!(try_execute_tp_sl(&m, &id), Ok(()));
+    assert_eq!(try_execute_tp_sl(&m, &id), Err(Error::PositionNotOpen));
+}
+
+// D-5: past the stop loss and at 90% loss, only liquidation may end the position.
+#[test]
+fn execute_tp_sl_is_refused_while_liquidatable() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open_with_levels(&m, Direction::Long);
+    set_xlm(&m, 36_400_000_000_000);
+
+    assert_eq!(try_execute_tp_sl(&m, &id), Err(Error::PositionLiquidatable));
+}
+
+#[test]
+fn execute_tp_sl_needs_no_signature() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open_with_levels(&m, Direction::Long);
+    set_xlm(&m, 44_000_000_000_000);
+    env.set_auths(&[]);
+
+    assert_eq!(try_execute_tp_sl(&m, &id), Ok(()));
+}
+
+#[test]
+fn execute_tp_sl_refuses_a_stale_price() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open_with_levels(&m, Direction::Long);
+    set_xlm(&m, 44_000_000_000_000);
+    env.ledger().set_timestamp(NOW + 601);
+
+    assert_eq!(try_execute_tp_sl(&m, &id), Err(Error::PriceStale));
 }
