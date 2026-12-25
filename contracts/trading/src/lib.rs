@@ -21,7 +21,7 @@ pub struct Config {
     pub token: Address,
     pub vault: Address,
     pub oracle: Address,
-    pub oi_cap: i128,
+    pub side_cap: i128,
 }
 
 #[contracttype]
@@ -29,7 +29,7 @@ pub enum Key {
     Config,
     NextPosition,
     Position(BytesN<32>),
-    OpenInterest(Symbol, Direction),
+    Exposure(Symbol, Direction),
 }
 
 #[contracttype]
@@ -118,7 +118,7 @@ pub enum Error {
     PriceUnavailable = 5,
     PriceStale = 6,
     PriceNotAcceptable = 7,
-    OpenInterestExceeded = 8,
+    SideCapExceeded = 8,
     PositionNotFound = 9,
     PositionNotOpen = 10,
     OrderNotPending = 11,
@@ -146,15 +146,15 @@ impl Trading {
         token: Address,
         vault: Address,
         oracle: Address,
-        oi_cap: i128,
+        side_cap: i128,
     ) {
-        assert!(oi_cap > 0, "oi_cap must be positive");
+        assert!(side_cap > 0, "side_cap must be positive");
         let config = Config {
             admin,
             token,
             vault,
             oracle,
-            oi_cap,
+            side_cap,
         };
         env.storage().instance().set(&Key::Config, &config);
     }
@@ -178,8 +178,8 @@ impl Trading {
         let price = price(&env, &config.oracle, &asset)?;
         check_price(price, acceptable_price, direction == Direction::Long)?;
         let notional = notional(collateral, leverage);
-        if update_open_interest(&env, &asset, direction, notional) > config.oi_cap {
-            return Err(Error::OpenInterestExceeded);
+        if update_exposure(&env, &asset, direction, notional) > config.side_cap {
+            return Err(Error::SideCapExceeded);
         }
         token::TokenClient::new(&env, &config.token).transfer(
             &trader,
@@ -274,7 +274,7 @@ impl Trading {
             &config.vault,
             &(record.collateral - payout + pay),
         );
-        update_open_interest(
+        update_exposure(
             &env,
             &record.position.asset,
             record.position.direction,
@@ -290,6 +290,55 @@ impl Trading {
             pnl,
             payout,
             reason: CloseReason::Manual,
+            close_price: price,
+            close_ts: env.ledger().timestamp(),
+        }
+        .publish(&env);
+        Ok(())
+    }
+    pub fn liquidate(env: Env, position_id: BytesN<32>) -> Result<(), Error> {
+        let mut record: PositionRecord = env
+            .storage()
+            .persistent()
+            .get(&Key::Position(position_id.clone()))
+            .ok_or(Error::PositionNotFound)?;
+        if record.position.status != PositionStatus::Opened {
+            return Err(Error::PositionNotOpen);
+        }
+        let config = config(&env);
+        let price = price(&env, &config.oracle, &record.position.asset)?;
+        let notional = notional(record.collateral, record.leverage);
+        let pnl = pnl(
+            record.position.direction,
+            notional,
+            record.position.entry_price,
+            price,
+        );
+        if !is_liquidatable(record.collateral, pnl) {
+            return Err(Error::NotLiquidatable);
+        }
+        VaultClient::new(&env, &config.vault).settle(&record.position.owner, &notional, &0);
+        token::TokenClient::new(&env, &config.token).transfer(
+            &env.current_contract_address(),
+            &config.vault,
+            &record.collateral,
+        );
+        update_exposure(
+            &env,
+            &record.position.asset,
+            record.position.direction,
+            -notional,
+        );
+        record.position.status = PositionStatus::Liquidated;
+        record.position.close_price = Some(price);
+        record.position.close_ts = Some(env.ledger().timestamp());
+        save_position(&env, &position_id, &record);
+        PositionClosed {
+            position_id,
+            status: record.position.status,
+            pnl,
+            payout: 0,
+            reason: CloseReason::Liquidation,
             close_price: price,
             close_ts: env.ledger().timestamp(),
         }
@@ -346,8 +395,8 @@ fn check_price(price: i128, limit: Option<i128>, is_buy: bool) -> Result<(), Err
     Ok(())
 }
 
-fn update_open_interest(env: &Env, asset: &Symbol, direction: Direction, amount: i128) -> i128 {
-    let key = Key::OpenInterest(asset.clone(), direction);
+fn update_exposure(env: &Env, asset: &Symbol, direction: Direction, amount: i128) -> i128 {
+    let key = Key::Exposure(asset.clone(), direction);
     let current = env.storage().instance().get(&key).unwrap_or(0);
     env.storage().instance().set(&key, &(current + amount));
     current + amount

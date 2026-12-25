@@ -51,5 +51,5 @@ investors, borrowing fee, partial close, mainnet.
 | Quantity | Position in asset units; `tosbi` calls this `size` |
 | Liquidation | Forced close of a position that lost 90% of its collateral |
 | Vault | Pool that pays winners and receives from losers |
-| Open interest | Total notional of open positions |
+| Exposure | Total notional of open positions per asset and side |
 | UNIT | `10^7`, the scale of all amounts and prices |

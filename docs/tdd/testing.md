@@ -24,7 +24,7 @@ not copied: we have no volatility tables.
 | --- | --- |
 | Vault | second `set_trading` fails; non-admin refused; withdraw above free funds fails; `pay > reserved_amount` fails |
 | Money math | profit, loss, profit cap, rounding direction, fee larger than payout (pure function only; D-5 makes it unreachable through the contract) |
-| Trading | collateral below 10 tUSDC refused; stale price refused; unacceptable price refused for long and short, open and close; empty `acceptable_price` takes any price; open interest cap; vault without free funds |
+| Trading | collateral below 10 tUSDC refused; stale price refused; unacceptable price refused for long and short, open and close; empty `acceptable_price` takes any price; side cap; vault without free funds |
 | Liquidation | exactly at, just below and just above 90% loss, long and short; close and TP/SL refused while liquidatable |
 | TP/SL | wrong side of the entry price refused; stop loss at or beyond the liquidation price refused; an empty value clears it |
 | Upgrade | non-admin refused; execute before 24 hours refused; cancel removes the proposal; stored data is readable after an upgrade |

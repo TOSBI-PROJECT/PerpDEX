@@ -44,7 +44,7 @@ else is fixed at deployment.
 
 | Function | Auth |
 | --- | --- |
-| `__constructor(admin, token, vault, oracle, oi_cap)` | deployer |
+| `__constructor(admin, token, vault, oracle, side_cap)` | deployer |
 | `open_position(trader, asset, direction, collateral, leverage, acceptable_price: Option<i128>) -> BytesN<32>` | `trader` |
 | `close_position(position_id, acceptable_price: Option<i128>)` | owner |
 | `liquidate(position_id)` | anyone |
@@ -59,7 +59,7 @@ else is fixed at deployment.
 | `cancel_upgrade()` | admin |
 
 Errors: `CollateralTooSmall`, `InvalidAmount`, `InvalidLeverage`, `UnknownMarket`,
-`PriceUnavailable`, `PriceStale`, `PriceNotAcceptable`, `OpenInterestExceeded`,
+`PriceUnavailable`, `PriceStale`, `PriceNotAcceptable`, `SideCapExceeded`,
 `PositionNotFound`, `PositionNotOpen`, `OrderNotPending`, `TriggerNotReached`,
 `InvalidTrigger`, `NotLiquidatable`, `PositionLiquidatable`,
 `NoPendingUpgrade`, `Timelocked`, `InsufficientLiquidity` (= 16, the vault cannot
@@ -95,12 +95,16 @@ reserve the notional).
   - Stored position: `PositionRecord { position: Position, collateral, leverage }`.
     The notional is computed, not stored.
   - `NextPosition` starts so that the first id is 1.
+  - `liquidate(position_id)` returns `Result<(), Error>` and needs no signature.
+    `trading` calls `settle(owner, notional, 0)` and sends the whole collateral to
+    the vault. `payout` is 0; `pnl` is the loss at the oracle price, even when it
+    is larger than the collateral.
 
 ### Limit orders
 
 - `place_limit` takes collateral plus the opening fee and stores both.
   `execute_limit` sends the fee to the vault; `cancel_limit` returns both (D-4).
-- A notional above the open interest cap is refused at placement. The cap is checked
+- A notional above the side cap is refused at placement. The cap is checked
   again on execution; if that side is full, the order stays pending (D-15).
 - **Proposed:** a long fires when the price is at or below `limit_price`, a short
   when at or above. It opens at the current oracle price.
@@ -136,10 +140,10 @@ reserve the notional).
 
 | Key | Kind | Value |
 | --- | --- | --- |
-| `Config` | instance | admin, token, vault, oracle, open interest cap |
+| `Config` | instance | admin, token, vault, oracle, side cap |
 | `PendingUpgrade` | instance | wasm hash and the time it can run |
 | `NextPosition`, `NextOrder` | instance | counters |
-| `OpenInterest(asset, direction)` | instance | total open notional |
+| `Exposure(asset, direction)` | instance | total open notional |
 | `Position(id)` | persistent | position, kept after close |
 | `Order(u64)` | persistent | limit order |
 

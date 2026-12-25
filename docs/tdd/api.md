@@ -15,7 +15,7 @@ there is no login.
 
 | Route | Does |
 | --- | --- |
-| `GET /markets` | Markets with last price, price time, open interest per side, cap |
+| `GET /markets` | Markets with last price, price time, exposure per side, side cap |
 | `GET /positions?trader=&status=&cursor=&limit=` | Positions, newest first |
 | `GET /positions/:id` | One position |
 | `GET /orders?trader=&status=&cursor=&limit=` | Limit orders, newest first |

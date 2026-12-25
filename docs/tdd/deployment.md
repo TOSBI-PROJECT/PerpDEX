@@ -28,7 +28,7 @@ Stellar testnet only. **Proposed**, except hosting and anything that cites a `D-
    adds a trustline and receives 600,000 tUSDC.
 2. `stellar contract build`
 3. Deploy `vault(admin, token)`.
-4. Deploy `trading(admin, token, vault, oracle, oi_cap)` with `oi_cap` = 100,000 tUSDC
+4. Deploy `trading(admin, token, vault, oracle, side_cap)` with `side_cap` = 100,000 tUSDC
    (one value, applied to each market and side). Note the ledger of the first
    contract deployment as `START_LEDGER`.
 5. `vault.set_trading(trading)`, then `vault.deposit` 600,000 tUSDC.

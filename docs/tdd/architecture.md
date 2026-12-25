@@ -78,7 +78,7 @@ sequenceDiagram
     Trader->>T: open_position
     T->>O: get price
     O-->>T: price, time
-    T->>T: check price age, acceptable price, open interest cap
+    T->>T: check price age, acceptable price, side cap
     Trader->>T: collateral + opening fee
     T->>V: opening fee
     T->>V: reserve(notional)

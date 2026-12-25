@@ -264,7 +264,7 @@ fn constructor_stores_config() {
     let token = Address::generate(&env);
     let vault = Address::generate(&env);
     let oracle = Address::generate(&env);
-    let oi_cap: i128 = 100_000 * 10_000_000;
+    let side_cap: i128 = 100_000 * 10_000_000;
 
     let id = env.register(
         Trading,
@@ -273,7 +273,7 @@ fn constructor_stores_config() {
             token.clone(),
             vault.clone(),
             oracle.clone(),
-            oi_cap,
+            side_cap,
         ),
     );
 
@@ -286,14 +286,14 @@ fn constructor_stores_config() {
             token,
             vault,
             oracle,
-            oi_cap
+            side_cap
         })
     );
 }
 
 #[test]
-#[should_panic(expected = "oi_cap must be positive")]
-fn constructor_rejects_zero_oi_cap() {
+#[should_panic(expected = "side_cap must be positive")]
+fn constructor_rejects_zero_side_cap() {
     let env = Env::default();
     let any = Address::generate(&env);
 
@@ -326,7 +326,7 @@ fn market(env: &Env) -> Market<'_> {
     market_with_cap(env, 100_000 * UNIT)
 }
 
-fn market_with_cap(env: &Env, oi_cap: i128) -> Market<'_> {
+fn market_with_cap(env: &Env, side_cap: i128) -> Market<'_> {
     env.mock_all_auths();
     env.ledger().set_timestamp(NOW);
     let admin = Address::generate(env);
@@ -345,7 +345,7 @@ fn market_with_cap(env: &Env, oi_cap: i128) -> Market<'_> {
             token.clone(),
             vault.address.clone(),
             oracle.clone(),
-            oi_cap,
+            side_cap,
         ),
     );
     vault.set_trading(&trading);
@@ -552,7 +552,7 @@ fn open_position_refuses_a_stale_price() {
 
 // D-15 area: the cap counts notional, separately for each side.
 #[test]
-fn open_position_stops_at_the_open_interest_cap_of_its_side() {
+fn open_position_stops_at_the_side_cap() {
     let env = Env::default();
     let m = market_with_cap(&env, 3_000 * UNIT);
 
@@ -560,7 +560,7 @@ fn open_position_stops_at_the_open_interest_cap_of_its_side() {
     assert_eq!(try_open(&m, Direction::Long, 100 * UNIT, 10, None), Ok(()));
     assert_eq!(
         try_open(&m, Direction::Long, 10 * UNIT, 1, None),
-        Err(Error::OpenInterestExceeded)
+        Err(Error::SideCapExceeded)
     );
     assert_eq!(try_open(&m, Direction::Short, 100 * UNIT, 20, None), Ok(()));
 }
@@ -681,7 +681,7 @@ fn close_position_records_how_it_ended() {
 }
 
 #[test]
-fn close_position_frees_open_interest() {
+fn close_position_frees_exposure() {
     let env = Env::default();
     let m = market_with_cap(&env, 1_000 * UNIT);
 
@@ -836,4 +836,161 @@ fn open_position_requires_the_trader_signature() {
             &None,
         )
         .is_err());
+}
+
+// Liquidation. 10x at 0.40: a long is liquidatable at 0.364, a short at 0.436.
+
+fn try_liquidate(m: &Market<'_>, id: &BytesN<32>) -> Result<(), Error> {
+    match m.trading.try_liquidate(id) {
+        Ok(_) => Ok(()),
+        Err(error) => Err(error.unwrap()),
+    }
+}
+
+fn set_xlm(m: &Market<'_>, price: i128) {
+    m.oracle.set(&symbol_short!("XLM"), &price, &NOW);
+}
+
+#[test]
+fn liquidate_long_from_exactly_90_percent_loss() {
+    let env = Env::default();
+    let m = market(&env);
+    let first = open(&m, Direction::Long);
+    let second = open(&m, Direction::Long);
+
+    set_xlm(&m, 36_400_010_000_000);
+    assert_eq!(try_liquidate(&m, &first), Err(Error::NotLiquidatable));
+    set_xlm(&m, 36_400_000_000_000);
+    assert_eq!(try_liquidate(&m, &first), Ok(()));
+    set_xlm(&m, 36_399_990_000_000);
+    assert_eq!(try_liquidate(&m, &second), Ok(()));
+}
+
+#[test]
+fn liquidate_short_from_exactly_90_percent_loss() {
+    let env = Env::default();
+    let m = market(&env);
+    let first = open(&m, Direction::Short);
+    let second = open(&m, Direction::Short);
+
+    set_xlm(&m, 43_599_990_000_000);
+    assert_eq!(try_liquidate(&m, &first), Err(Error::NotLiquidatable));
+    set_xlm(&m, 43_600_000_000_000);
+    assert_eq!(try_liquidate(&m, &first), Ok(()));
+    set_xlm(&m, 43_600_010_000_000);
+    assert_eq!(try_liquidate(&m, &second), Ok(()));
+}
+
+// The trader paid 101 to open and gets nothing back: the vault keeps all 100, with no closing fee.
+#[test]
+fn liquidate_gives_the_collateral_to_the_vault() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open(&m, Direction::Long);
+    set_xlm(&m, 36_400_000_000_000);
+
+    m.trading.liquidate(&id);
+
+    assert_eq!(m.token.balance(&m.trader), 899 * UNIT);
+    assert_eq!(m.token.balance(&m.trading.address), 0);
+    assert_eq!(m.vault.balances(), (10_101 * UNIT, 0));
+}
+
+#[test]
+fn liquidate_records_how_the_position_ended() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open(&m, Direction::Long);
+    set_xlm(&m, 36_200_000_000_000);
+
+    m.trading.liquidate(&id);
+
+    let record: PositionRecord = env
+        .as_contract(&m.trading.address, || {
+            env.storage().persistent().get(&Key::Position(id))
+        })
+        .unwrap();
+    assert_eq!(record.position.status, PositionStatus::Liquidated);
+    assert_eq!(record.position.close_price, Some(3_620_000));
+    assert_eq!(record.position.close_ts, Some(NOW));
+}
+
+// A short can lose more than its collateral: at 0.46 the loss is 150, the event says so,
+// and the vault still only gets the 100 that was posted.
+#[test]
+fn liquidate_publishes_the_loss_at_the_price() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open(&m, Direction::Short);
+    set_xlm(&m, 46_000_000_000_000);
+
+    m.trading.liquidate(&id);
+
+    assert_eq!(
+        env.events().all().filter_by_contract(&m.trading.address),
+        [PositionClosed {
+            position_id: id,
+            close_price: 4_600_000,
+            close_ts: NOW,
+            status: PositionStatus::Liquidated,
+            pnl: -150 * UNIT,
+            payout: 0,
+            reason: CloseReason::Liquidation,
+        }
+        .to_xdr(&env, &m.trading.address)]
+    );
+    assert_eq!(m.vault.balances(), (10_101 * UNIT, 0));
+}
+
+#[test]
+fn liquidate_needs_no_signature() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open(&m, Direction::Long);
+    set_xlm(&m, 36_400_000_000_000);
+    env.set_auths(&[]);
+
+    assert_eq!(try_liquidate(&m, &id), Ok(()));
+}
+
+#[test]
+fn liquidate_frees_exposure() {
+    let env = Env::default();
+    let m = market_with_cap(&env, 1_000 * UNIT);
+    let id = open(&m, Direction::Long);
+    set_xlm(&m, 36_400_000_000_000);
+
+    m.trading.liquidate(&id);
+
+    assert_eq!(try_open(&m, Direction::Long, 100 * UNIT, 10, None), Ok(()));
+}
+
+#[test]
+fn liquidate_refuses_an_unknown_or_ended_position() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open(&m, Direction::Long);
+    let closed = open(&m, Direction::Long);
+    m.trading.close_position(&closed, &None);
+    set_xlm(&m, 36_400_000_000_000);
+
+    assert_eq!(
+        try_liquidate(&m, &position_id(&env, 99)),
+        Err(Error::PositionNotFound)
+    );
+    assert_eq!(try_liquidate(&m, &closed), Err(Error::PositionNotOpen));
+    assert_eq!(try_liquidate(&m, &id), Ok(()));
+    assert_eq!(try_liquidate(&m, &id), Err(Error::PositionNotOpen));
+    assert_eq!(try_close(&m, &id, None), Err(Error::PositionNotOpen));
+}
+
+#[test]
+fn liquidate_refuses_a_stale_price() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open(&m, Direction::Long);
+    set_xlm(&m, 36_400_000_000_000);
+    env.ledger().set_timestamp(NOW + 601);
+
+    assert_eq!(try_liquidate(&m, &id), Err(Error::PriceStale));
 }
