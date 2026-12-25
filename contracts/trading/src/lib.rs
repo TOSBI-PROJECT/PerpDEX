@@ -3,6 +3,8 @@ use soroban_sdk::{contract, contracterror, contractimpl, contracttype, Address, 
 
 mod price;
 
+const UNIT: i128 = 10_000_000;
+
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Config {
@@ -94,6 +96,34 @@ impl Trading {
         };
         env.storage().instance().set(&Key::Config, &config);
     }
+}
+
+fn size(collateral: i128, leverage: u32) -> i128 {
+    collateral * leverage as i128
+}
+
+fn quantity(size: i128, entry_price: i128) -> i128 {
+    size * UNIT / entry_price
+}
+
+fn fee(size: i128) -> i128 {
+    (size + 999) / 1_000
+}
+
+fn pnl(direction: Direction, size: i128, entry_price: i128, price: i128) -> i128 {
+    let diff = match direction {
+        Direction::Long => price - entry_price,
+        Direction::Short => entry_price - price,
+    };
+    (size * diff).div_euclid(entry_price).min(size)
+}
+
+fn payout(collateral: i128, pnl: i128, fee: i128) -> i128 {
+    (collateral + pnl - fee).max(0)
+}
+
+fn is_liquidatable(collateral: i128, pnl: i128) -> bool {
+    -pnl * 10 >= collateral * 9
 }
 
 #[cfg(test)]

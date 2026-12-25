@@ -4,9 +4,114 @@ use soroban_sdk::{
     Address, Env, Symbol,
 };
 
-use crate::{price::price, Config, Direction, Error, Key, PositionStatus, Trading};
+use crate::{
+    fee, is_liquidatable, payout, pnl, price::price, quantity, size, Config, Direction, Error, Key,
+    PositionStatus, Trading,
+};
 
 const NOW: u64 = 1_000_000;
+const UNIT: i128 = 10_000_000; // 1.0 with 7 decimals
+
+#[test]
+fn size_is_collateral_times_leverage() {
+    assert_eq!(size(100 * UNIT, 10), 1_000 * UNIT);
+}
+
+#[test]
+fn quantity_is_size_in_asset_units() {
+    assert_eq!(quantity(1_000 * UNIT, 4_000_000), 2_500 * UNIT);
+}
+
+// 2 / 3 of a unit is 0.66666666...: the digits after the 7th are dropped.
+#[test]
+fn quantity_rounds_down() {
+    assert_eq!(quantity(2, 3), 6_666_666);
+}
+
+#[test]
+fn payout_is_collateral_plus_pnl_minus_fee() {
+    assert_eq!(payout(100 * UNIT, 50 * UNIT, UNIT), 149 * UNIT);
+    assert_eq!(payout(100 * UNIT, -90 * UNIT, UNIT), 9 * UNIT);
+}
+
+#[test]
+fn payout_is_never_negative() {
+    assert_eq!(payout(100 * UNIT, -150 * UNIT, UNIT), 0);
+}
+
+// Unreachable through the contract (D-5), so it is only checked here.
+#[test]
+fn fee_larger_than_what_is_left_takes_everything() {
+    assert_eq!(payout(100 * UNIT, -100 * UNIT + 5, UNIT), 0);
+}
+
+#[test]
+fn liquidatable_from_exactly_90_percent_loss() {
+    let collateral = 100 * UNIT;
+
+    assert!(!is_liquidatable(collateral, -90 * UNIT + 1));
+    assert!(is_liquidatable(collateral, -90 * UNIT));
+    assert!(is_liquidatable(collateral, -90 * UNIT - 1));
+    assert!(!is_liquidatable(collateral, 90 * UNIT));
+}
+
+// 10x at 0.40: the liquidation price is 0.364 for a long and 0.436 for a short.
+#[test]
+fn liquidation_price_boundaries() {
+    let (collateral, size, entry) = (100 * UNIT, 1_000 * UNIT, 4_000_000);
+    let liquidated =
+        |direction, price| is_liquidatable(collateral, pnl(direction, size, entry, price));
+
+    assert!(!liquidated(Direction::Long, 3_640_001));
+    assert!(liquidated(Direction::Long, 3_640_000));
+    assert!(!liquidated(Direction::Short, 4_359_999));
+    assert!(liquidated(Direction::Short, 4_360_000));
+}
+
+#[test]
+fn fee_is_a_tenth_of_a_percent_of_size() {
+    assert_eq!(fee(1_000 * UNIT), UNIT);
+}
+
+// The vault must never receive less than 0.1%.
+#[test]
+fn fee_rounds_up() {
+    assert_eq!(fee(999), 1);
+    assert_eq!(fee(1_000), 1);
+    assert_eq!(fee(1_001), 2);
+}
+
+#[test]
+fn long_pnl_follows_the_price() {
+    let (size, entry) = (1_000 * UNIT, 4_000_000);
+
+    assert_eq!(pnl(Direction::Long, size, entry, 4_400_000), 100 * UNIT);
+    assert_eq!(pnl(Direction::Long, size, entry, 3_640_000), -90 * UNIT);
+}
+
+#[test]
+fn short_pnl_is_reversed() {
+    let (size, entry) = (1_000 * UNIT, 4_000_000);
+
+    assert_eq!(pnl(Direction::Short, size, entry, 3_600_000), 100 * UNIT);
+    assert_eq!(pnl(Direction::Short, size, entry, 4_360_000), -90 * UNIT);
+}
+
+#[test]
+fn profit_is_capped_at_size() {
+    let size = 1_000 * UNIT;
+
+    assert_eq!(pnl(Direction::Long, size, 4_000_000, 10_000_000), size);
+}
+
+// 10 x 1/3 is 3.33: a profit becomes 3, a loss becomes 4.
+#[test]
+fn pnl_rounds_in_favor_of_the_vault() {
+    assert_eq!(pnl(Direction::Long, 10, 3, 4), 3);
+    assert_eq!(pnl(Direction::Long, 10, 3, 2), -4);
+    assert_eq!(pnl(Direction::Short, 10, 3, 2), 3);
+    assert_eq!(pnl(Direction::Short, 10, 3, 4), -4);
+}
 
 // Reflector stand-in: 14 decimals, one record per asset. The SEP-40 types are declared again
 // on purpose, so a wrong definition in `price.rs` fails the tests instead of passing on both sides.
