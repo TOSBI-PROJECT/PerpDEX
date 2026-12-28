@@ -18,14 +18,15 @@ Stellar testnet only. **Proposed**, except hosting and anything that cites a `D-
 | --- | --- |
 | Admin | `set_trading`, `deposit`, `withdraw` on the vault; upgrades of `trading` |
 | Keeper | Pays fees for trigger transactions; no special rights |
-| Token issuer | Issues test tUSDC; the faucet signs with its key |
-| `tosbi` admin | Deploys `tosbi`'s vault again with our token and `trading` address |
+| Token issuer | `tosbi`'s issuer of test tUSDC; the faucet signs with its key |
+| `tosbi` admin | Adds our `trading` address to `tosbi`'s vault |
 
 ## Deploy
 
-1. Create and fund the issuer, admin and keeper accounts. Issue the asset `tUSDC`
-   from the issuer (D-9) and deploy its Stellar Asset Contract. The admin account
-   adds a trustline and receives 600,000 tUSDC.
+1. Import `tosbi`'s issuer key once (`stellar keys add tosbi-demo-issuer --secret-key`),
+   then run `scripts/deploy.sh`. It creates and funds the admin and keeper accounts;
+   the admin adds a trustline and receives 600,000 tUSDC (D-9). The Stellar Asset
+   Contract already exists.
 2. `stellar contract build`
 3. Deploy `vault(admin, token)`.
 4. Deploy `trading(admin, token, vault, oracle, side_cap)` with `side_cap` = 100,000 tUSDC
@@ -44,8 +45,8 @@ Stellar testnet only. **Proposed**, except hosting and anything that cites a `D-
 
 `tosbi` integrates with PerpDEX, not the other way round. Once PerpDEX is built:
 
-- Deploy its vault again: the token is fixed at deployment. Use our tUSDC and put
-  our `trading` address in the PerpDEX list.
+- Add our `trading` address to its vault through its `Change::Perpdex` timelock.
+  A vault's token is fixed, so deploy it again if it does not use this tUSDC.
 - Change its worker: it quotes for one exchange only (`PERPDEX_ID` in
   `pricer/src/worker.ts`) and names the token (`ASSET_ISSUER`).
 - Change its demo: the open and close buttons call functions only the mock has.
@@ -55,7 +56,7 @@ Stellar testnet only. **Proposed**, except hosting and anything that cites a `D-
 | Name | Use |
 | --- | --- |
 | `KEEPER_SECRET` | Keeper signing key |
-| `FAUCET_SECRET` | Issuer key, used by the faucet in `api` (D-20) |
+| `FAUCET_SECRET` | `tosbi`'s issuer key, used by the faucet in `api` (D-20) |
 | `DATABASE_URL` | PostgreSQL |
 | `RPC_URL`, `NETWORK_PASSPHRASE` | Stellar RPC |
 | `TRADING_ID`, `VAULT_ID`, `ORACLE_ID` | Contract ids |

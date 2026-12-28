@@ -2,7 +2,7 @@
 use crate::price::{last_price, price, MARKETS};
 use soroban_sdk::{
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype, token,
-    Address, BytesN, ContractExecutable, Env, Symbol,
+    Address, BytesN, ContractExecutable, Env, IntoVal, Symbol, Val,
 };
 
 mod price;
@@ -275,11 +275,7 @@ impl Trading {
         position_id: BytesN<32>,
         acceptable_price: Option<i128>,
     ) -> Result<(), Error> {
-        let record: PositionRecord = env
-            .storage()
-            .persistent()
-            .get(&Key::Position(position_id.clone()))
-            .ok_or(Error::PositionNotFound)?;
+        let record = load_position(&env, &position_id)?;
         record.position.owner.require_auth();
         if record.position.status != PositionStatus::Opened {
             return Err(Error::PositionNotOpen);
@@ -316,11 +312,7 @@ impl Trading {
         Ok(())
     }
     pub fn liquidate(env: Env, position_id: BytesN<32>) -> Result<(), Error> {
-        let record: PositionRecord = env
-            .storage()
-            .persistent()
-            .get(&Key::Position(position_id.clone()))
-            .ok_or(Error::PositionNotFound)?;
+        let record = load_position(&env, &position_id)?;
         if record.position.status != PositionStatus::Opened {
             return Err(Error::PositionNotOpen);
         }
@@ -392,12 +384,7 @@ impl Trading {
             open_fee,
             limit_price,
         };
-        env.storage()
-            .persistent()
-            .set(&Key::Order(order_id), &order);
-        env.storage()
-            .persistent()
-            .extend_ttl(&Key::Order(order_id), TTL_THRESHOLD, TTL_EXTEND_TO);
+        set_persistent(&env, &Key::Order(order_id), &order);
         OrderSetted {
             order_id,
             trader,
@@ -471,11 +458,7 @@ impl Trading {
         take_profit: Option<i128>,
         stop_loss: Option<i128>,
     ) -> Result<(), Error> {
-        let mut record: PositionRecord = env
-            .storage()
-            .persistent()
-            .get(&Key::Position(position_id.clone()))
-            .ok_or(Error::PositionNotFound)?;
+        let mut record = load_position(&env, &position_id)?;
         record.position.owner.require_auth();
         if record.position.status != PositionStatus::Opened {
             return Err(Error::PositionNotOpen);
@@ -508,7 +491,7 @@ impl Trading {
         }
         record.take_profit = take_profit;
         record.stop_loss = stop_loss;
-        save_position(&env, &position_id, &record);
+        set_persistent(&env, &Key::Position(position_id.clone()), &record);
         TpSlUpdated {
             position_id,
             take_profit,
@@ -518,11 +501,7 @@ impl Trading {
         Ok(())
     }
     pub fn execute_tp_sl(env: Env, position_id: BytesN<32>) -> Result<(), Error> {
-        let mut record: PositionRecord = env
-            .storage()
-            .persistent()
-            .get(&Key::Position(position_id.clone()))
-            .ok_or(Error::PositionNotFound)?;
+        let record = load_position(&env, &position_id)?;
         if record.position.status != PositionStatus::Opened {
             return Err(Error::PositionNotOpen);
         }
@@ -566,11 +545,7 @@ impl Trading {
         Ok(())
     }
     pub fn get_position(env: Env, position_id: BytesN<32>) -> Result<Position, Error> {
-        let record: PositionRecord = env
-            .storage()
-            .persistent()
-            .get(&Key::Position(position_id))
-            .ok_or(Error::PositionNotFound)?;
+        let record = load_position(&env, &position_id)?;
         let mut position: Position = record.position;
         if position.status == PositionStatus::Opened {
             let config = config(&env);
@@ -593,10 +568,7 @@ impl Trading {
             change: change.clone(),
             eta,
         };
-        env.storage().persistent().set(&Key::Change(id), &pending);
-        env.storage()
-            .persistent()
-            .extend_ttl(&Key::Change(id), TTL_THRESHOLD, TTL_EXTEND_TO);
+        set_persistent(&env, &Key::Change(id), &pending);
         ChangeProposed { id, change, eta }.publish(&env);
         Ok(id)
     }
@@ -611,7 +583,7 @@ impl Trading {
         if pending.eta > env.ledger().timestamp() {
             return Err(Error::Timelocked);
         }
-        env.storage().persistent().remove(&Key::Change(id.clone()));
+        env.storage().persistent().remove(&Key::Change(id));
         match pending.change {
             Change::Admin(admin) => config.admin = admin,
             Change::Oracle(oracle) => config.oracle = oracle,
@@ -626,11 +598,9 @@ impl Trading {
     }
     pub fn cancel_propose(env: Env, id: u64) -> Result<(), Error> {
         config(&env).admin.require_auth();
-        let pending: PendingChange = env
-            .storage()
-            .persistent()
-            .get(&Key::Change(id))
-            .ok_or(Error::NoPendingChange)?;
+        if !env.storage().persistent().has(&Key::Change(id)) {
+            return Err(Error::NoPendingChange);
+        }
         env.storage().persistent().remove(&Key::Change(id));
         ChangeCancelled { id }.publish(&env);
         Ok(())
@@ -695,12 +665,18 @@ fn update_exposure(env: &Env, asset: &Symbol, direction: Direction, amount: i128
     env.storage().instance().set(&key, &(current + amount));
     current + amount
 }
-fn save_position(env: &Env, id: &BytesN<32>, record: &PositionRecord) {
-    let key = Key::Position(id.clone());
-    env.storage().persistent().set(&key, record);
+fn set_persistent<V: IntoVal<Env, Val>>(env: &Env, key: &Key, value: &V) {
+    env.storage().persistent().set(key, value);
     env.storage()
         .persistent()
-        .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+        .extend_ttl(key, TTL_THRESHOLD, TTL_EXTEND_TO);
+}
+
+fn load_position(env: &Env, id: &BytesN<32>) -> Result<PositionRecord, Error> {
+    env.storage()
+        .persistent()
+        .get(&Key::Position(id.clone()))
+        .ok_or(Error::PositionNotFound)
 }
 
 fn next_position_id(env: &Env) -> BytesN<32> {
@@ -755,7 +731,7 @@ fn start_position(
         stop_loss: None,
     };
     let id = next_position_id(env);
-    save_position(env, &id, &record);
+    set_persistent(env, &Key::Position(id.clone()), &record);
     PositionOpened {
         position_id: id.clone(),
         trader,
@@ -807,7 +783,7 @@ fn end_position(
     };
     record.position.close_price = Some(price);
     record.position.close_ts = Some(env.ledger().timestamp());
-    save_position(env, &position_id, &record);
+    set_persistent(env, &Key::Position(position_id.clone()), &record);
     PositionClosed {
         position_id,
         status: record.position.status,

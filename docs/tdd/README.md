@@ -20,7 +20,7 @@ Testnet only; no real money.
 - Anyone can trigger a limit order, TP/SL or liquidation; our keeper does it.
 - `tosbi` can read any position. Where its docs and code differ, follow the code.
 - A simple website: connect wallet, get test tUSDC, trade, see positions.
-- PerpDEX issues the tUSDC and `tosbi` uses the same token; vaults stay separate.
+- PerpDEX and `tosbi` use the same tUSDC, issued by `tosbi`; vaults stay separate.
 - Prices come from Reflector (one record every 300 s); a price older than 10
   minutes is refused, except by `get_position` (D-3).
 

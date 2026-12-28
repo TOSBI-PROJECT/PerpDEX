@@ -29,7 +29,7 @@ Everything here is approved. The exact rules are in the other docs; parts marked
 | D-6 | Minimum collateral 10 tUSDC | Blocks dust and typos |
 | D-7 | Keeper reads the database; a GitHub Actions workflow checks `/health` | Least code; the check runs outside Railway |
 | D-8 | `PositionOpened` carries all position fields | One event gives the indexer a full row |
-| D-9 | PerpDEX issues its own test tUSDC; `tosbi` switches to it | `tosbi` integrates with PerpDEX |
+| D-9 | PerpDEX uses `tosbi`'s test tUSDC and its asset contract (changed 2026-12-29) | One shared token; `tosbi` keeps its token |
 | D-10 | Docker Compose locally, then Railway | Free while developing; the keeper runs with the laptop off |
 | D-11 | TP/SL is checked against the entry price | Familiar, no price read; a stop loss cannot move into profit |
 | D-12 | An empty TP or SL value clears it | One function, no special values |
@@ -40,7 +40,7 @@ Everything here is approved. The exact rules are in the other docs; parts marked
 | D-17 | Lag is the time since last caught up; first run from `START_LEDGER` | No false alarm on a quiet chain |
 | D-18 | Instance storage is extended on every configuration read | Same as `tosbi`; one place per contract |
 | D-19 | Own "Get tUSDC" button: trustline, then our faucet | The trader stays on our website |
-| D-20 | The faucet in `api` holds the issuer key | No extra account; testnet money has no value |
+| D-20 | The faucet in `api` holds `tosbi`'s issuer key | No extra account; testnet money has no value |
 | D-21 | The `trading` admin changes code, oracle, side cap and admin through a 5-minute timelock | As `tosbi`; a change is visible before it applies |
 
 ## Risks accepted (testnet only)
@@ -53,9 +53,12 @@ Everything here is approved. The exact rules are in the other docs; parts marked
 | `vault` cannot be changed | A fix means redeploy, with a new `trading` | Tests before deploy |
 | A fix to `trading` waits 5 minutes; there is no pause | A bug stays usable during the wait | Tests before deploy |
 | The `trading` admin key leaks | New code or a fake oracle can take all collateral and the whole vault after 5 minutes | Proposal event; traders close and the vault admin withdraws free funds; admin may be a multisig account |
+| A pending change never expires | A forgotten proposal can be executed at any later time without new notice | Cancel unused proposals |
+| An `Upgrade` to code without the change functions | `trading` can never be changed again | Test the new Wasm before proposing it |
+| `Change::Admin` with a wrong address | Nobody can change `trading` again | Check the address during the delay, then cancel if wrong |
 | `tosbi` quotes for one exchange only | No protection on our positions until `tosbi` changes | Phase 6; test compatibility before deployment (step 2.7) |
-| `tosbi`'s vault is deployed again for our tUSDC | Its testnet protections and capital stay on the old one | Check before phase 6 whether they are still needed |
-| The issuer key leaks from `api` | Anyone can mint tUSDC; needs a new token and contracts | Key lives only in environment variables |
+| The token belongs to `tosbi` | A new `tosbi` issuer splits the two tokens; ours is fixed in the contracts | Issuer address pinned in `scripts/deploy.sh` |
+| The issuer key leaks from `api` | Anyone can mint tUSDC in both projects; needs a new token and contracts | Key lives only in environment variables |
 | Database lost | History older than about 7 days (RPC retention) is gone | Back up the database |
 | Indexer down | No liquidations or executions for new data | `/health` workflow (D-7) |
 | `mark_price` can be old; `Position` has no price time | `tosbi` could sell protection on an old price | None in this interface |
