@@ -1,8 +1,8 @@
 use soroban_sdk::{
     contract, contractimpl, contracttype, symbol_short,
     testutils::{
-        storage::Persistent as _, Address as _, Events as _, IssuerFlags, Ledger as _,
-        StellarAssetContract,
+        storage::Persistent as _, Address as _, EnvTestConfig, Events as _, IssuerFlags,
+        Ledger as _, StellarAssetContract,
     },
     token::{StellarAssetClient, TokenClient},
     Address, BytesN, Env, Event as _, Symbol,
@@ -1980,4 +1980,140 @@ fn get_position_needs_a_usable_price_while_open() {
     set_xlm(&m, 0);
 
     assert_eq!(try_get(&m, &id), Err(Error::PriceUnavailable));
+}
+
+/// xorshift: the same seed replays the same calls, so a failure can be debugged.
+fn random(state: &mut u64, below: u64) -> u64 {
+    *state ^= *state << 13;
+    *state ^= *state >> 7;
+    *state ^= *state << 17;
+    *state % below
+}
+
+/// The vault reserves exactly the open notional, and `trading` holds exactly what it owes back:
+/// open collateral plus the collateral and fee of pending orders.
+fn check_funds(env: &Env, m: &Market<'_>, positions: u64, orders: u64, context: (u64, u32)) {
+    let (mut held, mut open_notional) = (0, 0);
+    env.as_contract(&m.trading.address, || {
+        let storage = env.storage().persistent();
+        for n in 1..=positions {
+            let record: PositionRecord = storage.get(&Key::Position(position_id(env, n))).unwrap();
+            if record.position.status == PositionStatus::Opened {
+                held += record.collateral;
+                open_notional += notional(record.collateral, record.leverage);
+            }
+        }
+        for n in 1..=orders {
+            if let Some(order) = storage.get::<_, Order>(&Key::Order(n)) {
+                held += order.collateral + order.open_fee;
+            }
+        }
+    });
+
+    let (capital, reserved) = m.vault.balances();
+    assert!(reserved <= capital, "(seed, step) = {context:?}");
+    assert_eq!(reserved, open_notional, "(seed, step) = {context:?}");
+    assert_eq!(
+        m.token.balance(&m.trading.address),
+        held,
+        "(seed, step) = {context:?}"
+    );
+}
+
+#[test]
+fn random_calls_keep_the_funds_consistent() {
+    const CALLS: usize = 8;
+    let mut succeeded = [0_u32; CALLS];
+
+    for seed in 1..=5_u64 {
+        let env = Env::new_with_config(EnvTestConfig {
+            capture_snapshot_at_drop: false,
+        });
+        // Low enough that a side and the vault both fill up now and then.
+        let m = market_with_cap(&env, 8_000 * UNIT);
+        StellarAssetClient::new(&env, &m.token.address).mint(&m.trader, &(100_000 * UNIT));
+        let mut state = seed;
+        let mut price: i128 = 40_000_000_000_000;
+        let (mut positions, mut orders) = (0_u64, 0_u64);
+
+        for step in 0..300 {
+            price = (price * (90 + random(&mut state, 21) as i128) / 100)
+                .clamp(20_000_000_000_000, 80_000_000_000_000);
+            set_xlm(&m, price);
+            let mark = price / 10_000_000;
+
+            let direction = if random(&mut state, 2) == 0 {
+                Direction::Long
+            } else {
+                Direction::Short
+            };
+            let collateral = (10 + random(&mut state, 91) as i128) * UNIT;
+            let leverage = 1 + random(&mut state, 20) as u32;
+            // One of the newest ids; older ones are mostly ended already.
+            let position = position_id(&env, positions.saturating_sub(random(&mut state, 8)));
+            let order = orders.saturating_sub(random(&mut state, 8));
+            let call = random(&mut state, CALLS as u64) as usize;
+
+            // Refused calls are expected; they must leave the funds consistent too.
+            let ok = match call {
+                0 => m
+                    .trading
+                    .try_open_position(
+                        &m.trader,
+                        &symbol_short!("XLM"),
+                        &direction,
+                        &collateral,
+                        &leverage,
+                        &None,
+                    )
+                    .is_ok()
+                    .then(|| positions += 1)
+                    .is_some(),
+                1 => m.trading.try_close_position(&position, &None).is_ok(),
+                2 => m.trading.try_liquidate(&position).is_ok(),
+                3 => {
+                    let limit = mark * (95 + random(&mut state, 11) as i128) / 100;
+                    m.trading
+                        .try_limit_order(
+                            &m.trader,
+                            &symbol_short!("XLM"),
+                            &direction,
+                            &collateral,
+                            &leverage,
+                            &limit,
+                        )
+                        .is_ok()
+                        .then(|| orders += 1)
+                        .is_some()
+                }
+                4 => m.trading.try_cancel_limit(&order).is_ok(),
+                5 => m
+                    .trading
+                    .try_execute_limit(&order)
+                    .is_ok()
+                    .then(|| positions += 1)
+                    .is_some(),
+                6 => {
+                    // Both sides of the price, so some are refused and some are accepted.
+                    let level = mark * (95 + random(&mut state, 11) as i128) / 100;
+                    let (tp, sl) = if random(&mut state, 2) == 0 {
+                        (Some(level), None)
+                    } else {
+                        (None, Some(level))
+                    };
+                    m.trading.try_set_tp_sl(&position, &tp, &sl).is_ok()
+                }
+                _ => m.trading.try_execute_tp_sl(&position).is_ok(),
+            };
+            succeeded[call] += ok as u32;
+
+            check_funds(&env, &m, positions, orders, (seed, step));
+        }
+    }
+
+    // Without this the test could pass while every call is being refused.
+    assert!(
+        succeeded.iter().all(|&count| count >= 5),
+        "successful calls: {succeeded:?}"
+    );
 }
