@@ -15,6 +15,7 @@ errors are Proposed** unless a `D-n` is cited.
 | `reserve(amount)` | `trading` | Sets funds aside | `Reserved` (amount) |
 | `settle(trader, reserved_amount, pay)` | `trading` | Releases the reserve and pays `pay <= reserved_amount` | `Settled` (trader, reserved_amount, pay) |
 | `balances() -> (capital, reserved)` | anyone | View | |
+| `get_trading() -> Option<Address>` | anyone | View, empty before `set_trading` (approved 2026-12-29) | |
 
 - `reserve` and `settle` (approved 2026-12-24):
   - `reserve(amount: i128)` and

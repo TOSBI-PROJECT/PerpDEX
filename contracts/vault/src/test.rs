@@ -372,6 +372,23 @@ fn settle_publishes_event() {
 }
 
 #[test]
+fn get_trading_returns_the_address_once_set() {
+    let env = Env::default();
+    let (vault, _, _) = setup(&env);
+    let trading = Address::generate(&env);
+
+    // The deploy script reads this without any signature.
+    env.set_auths(&[]);
+    assert_eq!(vault.get_trading(), None);
+
+    env.mock_all_auths();
+    vault.set_trading(&trading);
+
+    env.set_auths(&[]);
+    assert_eq!(vault.get_trading(), Some(trading));
+}
+
+#[test]
 fn set_trading_twice_fails() {
     let env = Env::default();
     let (vault, _, _) = setup(&env);

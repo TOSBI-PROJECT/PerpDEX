@@ -62,8 +62,12 @@ Stellar testnet only. **Proposed**, except hosting and anything that cites a `D-
 | `TRADING_ID`, `VAULT_ID`, `ORACLE_ID` | Contract ids |
 | `START_LEDGER` | First ledger the indexer reads (D-17) |
 
-Secrets live in environment variables and are never committed. The admin key stays
-in the Stellar CLI keystore, not on the backend.
+Secrets live in environment variables and are never committed. The admin key is
+never on the backend.
+
+`scripts/deploy.sh` writes the contract ids and the admin, keeper and faucet keys to
+`.dev.vars` (gitignored, approved 2026-12-29). To move to another machine, copy that
+file by hand and run the script: it restores the keys and aliases.
 
 ## Monitoring
 

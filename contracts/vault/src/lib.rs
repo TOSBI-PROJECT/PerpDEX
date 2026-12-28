@@ -78,6 +78,9 @@ impl Vault {
         TradingSet { trading }.publish(&env);
         Ok(())
     }
+    pub fn get_trading(env: Env) -> Option<Address> {
+        env.storage().instance().get(&Key::Trading)
+    }
     pub fn balances(env: Env) -> (i128, i128) {
         let config = config(&env);
         let capital: i128 =

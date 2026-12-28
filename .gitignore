@@ -5,3 +5,4 @@ docs/jira/
 target/
 .stellar/
 test_snapshots/
+.dev.vars
