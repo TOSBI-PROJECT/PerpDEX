@@ -39,8 +39,9 @@ errors are Proposed** unless a `D-n` is cited.
 
 ## trading
 
-The admin can only upgrade the code, after a 24-hour delay (D-21). Everything
-else is fixed at deployment.
+The admin can change the code, the oracle, the side cap and the admin address,
+always after a 5-minute delay (D-21). The token and the vault are fixed at
+deployment.
 
 | Function | Auth |
 | --- | --- |
@@ -54,23 +55,35 @@ else is fixed at deployment.
 | `execute_limit(order_id) -> BytesN<32>` | anyone |
 | `set_tp_sl(position_id, take_profit: Option<i128>, stop_loss: Option<i128>)` | owner |
 | `execute_tp_sl(position_id)` | anyone |
-| `propose_upgrade(wasm_hash: BytesN<32>)` | admin |
-| `execute_upgrade()` | admin, 24 hours after the proposal |
-| `cancel_upgrade()` | admin |
+| `propose(change: Change) -> u64` | admin |
+| `execute(id: u64)` | admin, 5 minutes after the proposal |
+| `cancel(id: u64)` | admin |
 
 Errors: `CollateralTooSmall`, `InvalidAmount`, `InvalidLeverage`, `UnknownMarket`,
 `PriceUnavailable`, `PriceStale`, `PriceNotAcceptable`, `SideCapExceeded`,
 `PositionNotFound`, `PositionNotOpen`, `OrderNotPending`, `TriggerNotReached`,
 `InvalidTrigger`, `NotLiquidatable`, `PositionLiquidatable`,
-`NoPendingUpgrade`, `Timelocked`, `InsufficientLiquidity` (= 16, the vault cannot
-reserve the notional).
+`NoPendingChange` (= 17), `Timelocked` (= 18), `InsufficientLiquidity` (= 16, the
+vault cannot reserve the notional).
 
-### Upgrades (D-21)
+### Changes (D-21)
 
-- **Proposed:** one pending upgrade at a time; a new proposal replaces it and
-  restarts the delay. The delay is a contract constant.
-- Events `UpgradeProposed` (wasm_hash, eta), `UpgradeExecuted` (wasm_hash) and
-  `UpgradeCancelled`.
+- Approved 2026-12-28, like the governance in `tosbi`:
+  - `enum Change { Upgrade(BytesN<32>), Oracle(Address), SideCap(i128),
+    Admin(Address) }`.
+  - Fee rate and markets stay in the code. Changing them is an `Upgrade`; the commit
+    message says what changed.
+  - Each proposal has its own id, starting from 1, so several can be pending.
+    Stored as `PendingChange { change, eta }` with `eta = now + 300`; the delay is
+    a contract constant.
+  - `propose` returns `Result<u64, Error>` and refuses `SideCap <= 0`
+    (`InvalidAmount`).
+  - `execute` runs when `now >= eta` (else `Timelocked`), removes the proposal and
+    applies it. `Upgrade` uses `update_current_contract`.
+  - `execute` and `cancel` return `Result<(), Error>`; an unknown id is
+    `NoPendingChange`.
+  - Events `ChangeProposed` (id (topic), change, eta), `ChangeExecuted` (id) and
+    `ChangeCancelled` (id).
 - New code must still read the stored data.
 
 ### Opening and closing
@@ -168,7 +181,8 @@ reserve the notional).
 | Key | Kind | Value |
 | --- | --- | --- |
 | `Config` | instance | admin, token, vault, oracle, side cap |
-| `PendingUpgrade` | instance | wasm hash and the time it can run |
+| `NextChange` | instance | counter |
+| `Change(u64)` | persistent | pending change and the time it can run |
 | `NextPosition`, `NextOrder` | instance | counters |
 | `Exposure(asset, direction)` | instance | total open notional |
 | `Position(id)` | persistent | position, kept after close |

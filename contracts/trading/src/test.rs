@@ -10,10 +10,10 @@ use soroban_sdk::{
 use vault::{Vault, VaultClient};
 
 use crate::{
-    fee, is_liquidatable, notional, payout, pnl, price::price, quantity, CloseReason, Config,
-    Direction, Error, Key, Order, OrderCancelled, OrderExecuted, OrderSetted, Position,
-    PositionClosed, PositionOpened, PositionRecord, PositionStatus, TpSlUpdated, Trading,
-    TradingClient,
+    fee, is_liquidatable, notional, payout, pnl, price::price, quantity, Change, ChangeProposed,
+    CloseReason, Config, Direction, Error, Key, Order, OrderCancelled, OrderExecuted, OrderSetted,
+    PendingChange, Position, PositionClosed, PositionOpened, PositionRecord, PositionStatus,
+    TpSlUpdated, Trading, TradingClient,
 };
 
 const NOW: u64 = 1_000_000;
@@ -321,6 +321,7 @@ struct Market<'a> {
     trading: TradingClient<'a>,
     vault: VaultClient<'a>,
     token: TokenClient<'a>,
+    admin: Address,
     trader: Address,
     oracle: MockOracleClient<'a>,
     asset: StellarAssetContract,
@@ -363,6 +364,7 @@ fn market_with_cap(env: &Env, side_cap: i128) -> Market<'_> {
         trading: TradingClient::new(env, &trading),
         vault,
         token: TokenClient::new(env, &token),
+        admin,
         trader,
         oracle: MockOracleClient::new(env, &oracle),
         asset,
@@ -2116,4 +2118,88 @@ fn random_calls_keep_the_funds_consistent() {
         succeeded.iter().all(|&count| count >= 5),
         "successful calls: {succeeded:?}"
     );
+}
+
+// Changes (D-21).
+
+fn pending_change(m: &Market<'_>, id: u64) -> Option<PendingChange> {
+    let env = &m.trading.env;
+    env.as_contract(&m.trading.address, || {
+        env.storage().persistent().get(&Key::Change(id))
+    })
+}
+
+fn upgrade(env: &Env) -> Change {
+    Change::Upgrade(BytesN::from_array(env, &[1; 32]))
+}
+
+#[test]
+fn propose_stores_the_change_and_publishes_it() {
+    let env = Env::default();
+    let m = market(&env);
+
+    let id = m.trading.propose(&upgrade(&env));
+
+    assert_eq!(id, 1);
+    assert_eq!(env.auths()[0].0, m.admin);
+    assert_eq!(
+        env.events().all().filter_by_contract(&m.trading.address),
+        [ChangeProposed {
+            id: 1,
+            change: upgrade(&env),
+            eta: NOW + 300,
+        }
+        .to_xdr(&env, &m.trading.address)]
+    );
+    assert_eq!(
+        pending_change(&m, 1),
+        Some(PendingChange {
+            change: upgrade(&env),
+            eta: NOW + 300,
+        })
+    );
+}
+
+#[test]
+fn several_changes_can_be_pending_at_once() {
+    let env = Env::default();
+    let m = market(&env);
+
+    let first = m.trading.propose(&upgrade(&env));
+    env.ledger().set_timestamp(NOW + 100);
+    let second = m.trading.propose(&Change::SideCap(5_000 * UNIT));
+
+    assert_eq!((first, second), (1, 2));
+    assert_eq!(pending_change(&m, 1).unwrap().eta, NOW + 300);
+    assert_eq!(
+        pending_change(&m, 2),
+        Some(PendingChange {
+            change: Change::SideCap(5_000 * UNIT),
+            eta: NOW + 400,
+        })
+    );
+}
+
+#[test]
+fn propose_refuses_a_side_cap_that_is_not_positive() {
+    let env = Env::default();
+    let m = market(&env);
+
+    for cap in [0, -1] {
+        assert_eq!(
+            m.trading.try_propose(&Change::SideCap(cap)),
+            Err(Ok(Error::InvalidAmount))
+        );
+    }
+    assert_eq!(pending_change(&m, 1), None);
+}
+
+#[test]
+fn propose_requires_the_admin_signature() {
+    let env = Env::default();
+    let m = market(&env);
+    env.set_auths(&[]);
+
+    assert!(m.trading.try_propose(&upgrade(&env)).is_err());
+    assert_eq!(pending_change(&m, 1), None);
 }

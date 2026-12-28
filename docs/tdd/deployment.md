@@ -37,7 +37,7 @@ Stellar testnet only. **Proposed**, except hosting and anything that cites a `D-
 - Traders get tUSDC from our faucet: 1,000 per request, only below a 1,000 balance.
 - Reflector testnet, as listed in the `tosbi` TDD:
   `CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63`.
-- `trading` is upgraded through its 24-hour timelock (D-21) and keeps its
+- `trading` is upgraded through its 5-minute timelock (D-21) and keeps its
   address and positions. `vault` has no upgrade path.
 
 ## Integrating `tosbi` (plan phase 6)

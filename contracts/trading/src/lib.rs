@@ -12,6 +12,7 @@ const MIN_COLLATERAL: i128 = 10 * UNIT;
 const DAY_IN_LEDGERS: u32 = 17_280;
 const TTL_THRESHOLD: u32 = 7 * DAY_IN_LEDGERS;
 const TTL_EXTEND_TO: u32 = 30 * DAY_IN_LEDGERS;
+const CHANGE_DELAY: u64 = 300;
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -31,6 +32,8 @@ pub enum Key {
     Exposure(Symbol, Direction),
     NextOrder,
     Order(u64),
+    NextChange,
+    Change(u64),
 }
 
 #[contracttype]
@@ -95,6 +98,30 @@ pub struct Order {
     pub leverage: u32,
     pub open_fee: i128,
     pub limit_price: i128,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Change {
+    Upgrade(BytesN<32>),
+    Oracle(Address),
+    SideCap(i128),
+    Admin(Address),
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingChange {
+    pub change: Change,
+    pub eta: u64,
+}
+
+#[contractevent]
+pub struct ChangeProposed {
+    #[topic]
+    pub id: u64,
+    pub change: Change,
+    pub eta: u64,
 }
 
 #[contractevent]
@@ -172,6 +199,8 @@ pub enum Error {
     NotLiquidatable = 14,
     PositionLiquidatable = 15,
     InsufficientLiquidity = 16,
+    NoPendingChange = 17,
+    Timelocked = 18,
 }
 
 #[contractclient(name = "VaultClient")]
@@ -537,6 +566,27 @@ impl Trading {
             position.mark_price = price;
         }
         Ok(position)
+    }
+    pub fn propose(env: Env, change: Change) -> Result<u64, Error> {
+        config(&env).admin.require_auth();
+        if let Change::SideCap(cap) = change {
+            if cap <= 0 {
+                return Err(Error::InvalidAmount);
+            }
+        }
+        let id = env.storage().instance().get(&Key::NextChange).unwrap_or(0) + 1;
+        env.storage().instance().set(&Key::NextChange, &id);
+        let eta = env.ledger().timestamp() + CHANGE_DELAY;
+        let pending = PendingChange {
+            change: change.clone(),
+            eta,
+        };
+        env.storage().persistent().set(&Key::Change(id), &pending);
+        env.storage()
+            .persistent()
+            .extend_ttl(&Key::Change(id), TTL_THRESHOLD, TTL_EXTEND_TO);
+        ChangeProposed { id, change, eta }.publish(&env);
+        Ok(id)
     }
 }
 
