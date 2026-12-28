@@ -1892,3 +1892,92 @@ fn execute_tp_sl_refuses_a_stale_price() {
 
     assert_eq!(try_execute_tp_sl(&m, &id), Err(Error::PriceStale));
 }
+
+/// What `open` creates: 100 at 10x and 0.40, so 2_500 XLM.
+fn opened_long(m: &Market<'_>) -> Position {
+    Position {
+        owner: m.trader.clone(),
+        asset: symbol_short!("XLM"),
+        direction: Direction::Long,
+        size: 2_500 * UNIT,
+        entry_price: 4_000_000,
+        mark_price: 4_000_000,
+        status: PositionStatus::Opened,
+        open_ts: NOW,
+        close_price: None,
+        close_ts: None,
+    }
+}
+
+fn try_get(m: &Market<'_>, id: &BytesN<32>) -> Result<Position, Error> {
+    match m.trading.try_get_position(id) {
+        Ok(position) => Ok(position.unwrap()),
+        Err(error) => Err(error.unwrap()),
+    }
+}
+
+#[test]
+fn get_position_marks_an_open_position_at_the_current_price() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open(&m, Direction::Long);
+    set_xlm(&m, 44_000_000_000_000);
+
+    assert_eq!(
+        try_get(&m, &id),
+        Ok(Position {
+            mark_price: 4_400_000,
+            ..opened_long(&m)
+        })
+    );
+}
+
+// D-3: a view moves no money, so an old price is better than no answer.
+#[test]
+fn get_position_accepts_a_stale_price() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open(&m, Direction::Long);
+    env.ledger().set_timestamp(NOW + 601);
+
+    assert_eq!(try_get(&m, &id), Ok(opened_long(&m)));
+}
+
+#[test]
+fn get_position_returns_an_ended_position_as_stored() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open_then_close(&m, Direction::Long, 44_000_000_000_000);
+    set_xlm(&m, 50_000_000_000_000);
+
+    assert_eq!(
+        try_get(&m, &id),
+        Ok(Position {
+            status: PositionStatus::Closed,
+            close_price: Some(4_400_000),
+            close_ts: Some(NOW),
+            ..opened_long(&m)
+        })
+    );
+}
+
+#[test]
+fn get_position_refuses_an_unknown_id() {
+    let env = Env::default();
+    let m = market(&env);
+
+    assert_eq!(
+        try_get(&m, &position_id(&env, 1)),
+        Err(Error::PositionNotFound)
+    );
+}
+
+#[test]
+fn get_position_needs_a_usable_price_while_open() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open(&m, Direction::Long);
+    set_xlm(&m, 0);
+
+    assert_eq!(try_get(&m, &id), Err(Error::PriceUnavailable));
+}

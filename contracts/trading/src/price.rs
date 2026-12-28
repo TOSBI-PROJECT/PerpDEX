@@ -26,7 +26,7 @@ pub trait Oracle {
     fn decimals(env: Env) -> u32;
     fn lastprice(env: Env, asset: Asset) -> Option<PriceData>;
 }
-pub fn price(env: &Env, oracle: &Address, asset: &Symbol) -> Result<i128, Error> {
+pub fn last_price(env: &Env, oracle: &Address, asset: &Symbol) -> Result<(i128, u64), Error> {
     if !MARKETS.contains(asset) {
         return Err(Error::UnknownMarket);
     }
@@ -34,15 +34,17 @@ pub fn price(env: &Env, oracle: &Address, asset: &Symbol) -> Result<i128, Error>
     let data = client
         .lastprice(&Asset::Other(asset.clone()))
         .ok_or(Error::PriceUnavailable)?;
-    // Both directions: a timestamp far ahead (milliseconds, say) is as untrustworthy as an old one.
-    let age = env.ledger().timestamp().abs_diff(data.timestamp);
-    if age > MAX_AGE_SECS {
-        return Err(Error::PriceStale);
-    }
-    // shortcut: assumes an oracle with at least 7 decimals (Reflector has 14); handle fewer if the oracle changes.
     let price = data.price / 10_i128.pow(client.decimals() - 7);
     if price <= 0 {
         return Err(Error::PriceUnavailable);
+    }
+    Ok((price, data.timestamp))
+}
+pub fn price(env: &Env, oracle: &Address, asset: &Symbol) -> Result<i128, Error> {
+    let (price, timestamp) = last_price(env, oracle, asset)?;
+    let age = env.ledger().timestamp().abs_diff(timestamp);
+    if age > MAX_AGE_SECS {
+        return Err(Error::PriceStale);
     }
     Ok(price)
 }

@@ -1,5 +1,5 @@
 #![no_std]
-use crate::price::{price, MARKETS};
+use crate::price::{last_price, price, MARKETS};
 use soroban_sdk::{
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype, token,
     Address, BytesN, Env, Symbol,
@@ -523,6 +523,20 @@ impl Trading {
             reason,
         );
         Ok(())
+    }
+    pub fn get_position(env: Env, position_id: BytesN<32>) -> Result<Position, Error> {
+        let record: PositionRecord = env
+            .storage()
+            .persistent()
+            .get(&Key::Position(position_id))
+            .ok_or(Error::PositionNotFound)?;
+        let mut position: Position = record.position;
+        if position.status == PositionStatus::Opened {
+            let config = config(&env);
+            let (price, _) = last_price(&env, &config.oracle, &position.asset)?;
+            position.mark_price = price;
+        }
+        Ok(position)
     }
 }
 
