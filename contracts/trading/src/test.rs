@@ -2329,3 +2329,54 @@ fn cancel_requires_the_admin_signature() {
     assert!(m.trading.try_cancel_propose(&id).is_err());
     assert!(pending_change(&m, id).is_some());
 }
+
+// The upgrade tests need real Wasm: run `stellar contract build` before `cargo test`.
+const TRADING_WASM: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../target/wasm32v1-none/release/trading.wasm"
+));
+const VAULT_WASM: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../target/wasm32v1-none/release/vault.wasm"
+));
+
+fn upgrade_to(m: &Market<'_>, wasm: &[u8]) {
+    let hash = m.trading.env.deployer().upload_contract_wasm(wasm);
+    apply(m, Change::Upgrade(hash));
+}
+
+// The vault has none of the trading functions, so this shows the code really changed.
+#[test]
+fn upgrade_replaces_the_code() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open(&m, Direction::Long);
+
+    upgrade_to(&m, VAULT_WASM);
+
+    assert!(m.trading.try_get_position(&id).is_err());
+}
+
+#[test]
+fn stored_data_survives_an_upgrade() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open(&m, Direction::Long);
+    let order_id = m.trading.limit_order(
+        &m.trader,
+        &symbol_short!("XLM"),
+        &Direction::Long,
+        &(100 * UNIT),
+        &10,
+        &3_900_000,
+    );
+    let before = m.trading.get_position(&id);
+
+    upgrade_to(&m, TRADING_WASM);
+
+    assert_eq!(m.trading.get_position(&id), before);
+    m.trading.cancel_limit(&order_id);
+    m.trading.close_position(&id, &None);
+    // 1_000 - 101 (position) - 101 (order) + 101 (refund) + 99 (close at the entry price)
+    assert_eq!(m.token.balance(&m.trader), 998 * UNIT);
+}

@@ -57,7 +57,7 @@ deployment.
 | `execute_tp_sl(position_id)` | anyone |
 | `propose(change: Change) -> u64` | admin |
 | `execute_propose(id: u64)` | admin, 5 minutes after the proposal |
-| `cancel(id: u64)` | admin |
+| `cancel_propose(id: u64)` | admin |
 
 Errors: `CollateralTooSmall`, `InvalidAmount`, `InvalidLeverage`, `UnknownMarket`,
 `PriceUnavailable`, `PriceStale`, `PriceNotAcceptable`, `SideCapExceeded`,
@@ -80,7 +80,7 @@ vault cannot reserve the notional).
     (`InvalidAmount`).
   - `execute_propose` runs when `now >= eta` (else `Timelocked`), removes the proposal and
     applies it. `Upgrade` uses `update_current_contract`.
-  - `execute_propose` and `cancel` return `Result<(), Error>`; an unknown id is
+  - `execute_propose` and `cancel_propose` return `Result<(), Error>`; an unknown id is
     `NoPendingChange`.
   - Events `ChangeProposed` (id (topic), change, eta), `ChangeExecuted` (id) and
     `ChangeCancelled` (id).

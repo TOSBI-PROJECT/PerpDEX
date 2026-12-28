@@ -2,7 +2,7 @@
 use crate::price::{last_price, price, MARKETS};
 use soroban_sdk::{
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype, token,
-    Address, BytesN, Env, Symbol,
+    Address, BytesN, ContractExecutable, Env, Symbol,
 };
 
 mod price;
@@ -616,7 +616,9 @@ impl Trading {
             Change::Admin(admin) => config.admin = admin,
             Change::Oracle(oracle) => config.oracle = oracle,
             Change::SideCap(side_cap) => config.side_cap = side_cap,
-            Change::Upgrade(_) => todo!(),
+            Change::Upgrade(hash) => env
+                .deployer()
+                .update_current_contract(ContractExecutable::Wasm(hash)),
         }
         env.storage().instance().set(&Key::Config, &config);
         ChangeExecuted { id }.publish(&env);

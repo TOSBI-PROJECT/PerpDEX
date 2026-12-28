@@ -35,3 +35,6 @@ not copied: we have no volatility tables.
 | Indexer | replaying events changes nothing; the first run starts at `START_LEDGER`, or at the oldest ledger with a warning; `caught_up_at` moves only when nothing newer is left |
 | Keeper | liquidations go first, then TP/SL, then limit orders; only a failing limit order backs off |
 | API | a client recovers correct state after an `api` restart; `/health` fails on indexer lag and on a silent keeper; the faucet refuses an address without a trustline or with 1,000 tUSDC or more |
+
+The upgrade tests load the built contracts, so run `stellar contract build` before
+`cargo test`.
