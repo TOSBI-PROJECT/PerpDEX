@@ -125,6 +125,12 @@ pub struct ChangeProposed {
 }
 
 #[contractevent]
+pub struct ChangeExecuted {
+    #[topic]
+    pub id: u64,
+}
+
+#[contractevent]
 pub struct PositionOpened {
     pub position_id: BytesN<32>,
     pub trader: Address,
@@ -587,6 +593,28 @@ impl Trading {
             .extend_ttl(&Key::Change(id), TTL_THRESHOLD, TTL_EXTEND_TO);
         ChangeProposed { id, change, eta }.publish(&env);
         Ok(id)
+    }
+    pub fn execute_propose(env: Env, id: u64) -> Result<(), Error> {
+        let mut config = config(&env);
+        config.admin.require_auth();
+        let pending: PendingChange = env
+            .storage()
+            .persistent()
+            .get(&Key::Change(id))
+            .ok_or(Error::NoPendingChange)?;
+        if pending.eta > env.ledger().timestamp() {
+            return Err(Error::Timelocked);
+        }
+        env.storage().persistent().remove(&Key::Change(id.clone()));
+        match pending.change {
+            Change::Admin(admin) => config.admin = admin,
+            Change::Oracle(oracle) => config.oracle = oracle,
+            Change::SideCap(side_cap) => config.side_cap = side_cap,
+            Change::Upgrade(_) => todo!(),
+        }
+        env.storage().instance().set(&Key::Config, &config);
+        ChangeExecuted { id }.publish(&env);
+        Ok(())
     }
 }
 

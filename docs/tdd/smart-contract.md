@@ -56,7 +56,7 @@ deployment.
 | `set_tp_sl(position_id, take_profit: Option<i128>, stop_loss: Option<i128>)` | owner |
 | `execute_tp_sl(position_id)` | anyone |
 | `propose(change: Change) -> u64` | admin |
-| `execute(id: u64)` | admin, 5 minutes after the proposal |
+| `execute_propose(id: u64)` | admin, 5 minutes after the proposal |
 | `cancel(id: u64)` | admin |
 
 Errors: `CollateralTooSmall`, `InvalidAmount`, `InvalidLeverage`, `UnknownMarket`,
@@ -78,9 +78,9 @@ vault cannot reserve the notional).
     a contract constant.
   - `propose` returns `Result<u64, Error>` and refuses `SideCap <= 0`
     (`InvalidAmount`).
-  - `execute` runs when `now >= eta` (else `Timelocked`), removes the proposal and
+  - `execute_propose` runs when `now >= eta` (else `Timelocked`), removes the proposal and
     applies it. `Upgrade` uses `update_current_contract`.
-  - `execute` and `cancel` return `Result<(), Error>`; an unknown id is
+  - `execute_propose` and `cancel` return `Result<(), Error>`; an unknown id is
     `NoPendingChange`.
   - Events `ChangeProposed` (id (topic), change, eta), `ChangeExecuted` (id) and
     `ChangeCancelled` (id).

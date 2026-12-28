@@ -10,10 +10,10 @@ use soroban_sdk::{
 use vault::{Vault, VaultClient};
 
 use crate::{
-    fee, is_liquidatable, notional, payout, pnl, price::price, quantity, Change, ChangeProposed,
-    CloseReason, Config, Direction, Error, Key, Order, OrderCancelled, OrderExecuted, OrderSetted,
-    PendingChange, Position, PositionClosed, PositionOpened, PositionRecord, PositionStatus,
-    TpSlUpdated, Trading, TradingClient,
+    fee, is_liquidatable, notional, payout, pnl, price::price, quantity, Change, ChangeExecuted,
+    ChangeProposed, CloseReason, Config, Direction, Error, Key, Order, OrderCancelled,
+    OrderExecuted, OrderSetted, PendingChange, Position, PositionClosed, PositionOpened,
+    PositionRecord, PositionStatus, TpSlUpdated, Trading, TradingClient,
 };
 
 const NOW: u64 = 1_000_000;
@@ -2202,4 +2202,83 @@ fn propose_requires_the_admin_signature() {
 
     assert!(m.trading.try_propose(&upgrade(&env)).is_err());
     assert_eq!(pending_change(&m, 1), None);
+}
+
+fn config_of(m: &Market<'_>) -> Config {
+    let env = &m.trading.env;
+    env.as_contract(&m.trading.address, || {
+        env.storage().instance().get(&Key::Config).unwrap()
+    })
+}
+
+/// Proposes `change` and executes it as soon as the delay is over.
+fn apply(m: &Market<'_>, change: Change) {
+    let env = &m.trading.env;
+    let id = m.trading.propose(&change);
+    env.ledger().set_timestamp(env.ledger().timestamp() + 300);
+    m.trading.execute_propose(&id);
+}
+
+#[test]
+fn execute_waits_for_the_delay_and_applies_only_once() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = m.trading.propose(&Change::SideCap(5_000 * UNIT));
+
+    env.ledger().set_timestamp(NOW + 299);
+    assert_eq!(
+        m.trading.try_execute_propose(&id),
+        Err(Ok(Error::Timelocked))
+    );
+    assert_eq!(config_of(&m).side_cap, 100_000 * UNIT);
+
+    env.ledger().set_timestamp(NOW + 300);
+    m.trading.execute_propose(&id);
+
+    assert_eq!(env.auths()[0].0, m.admin);
+    assert_eq!(
+        env.events().all().filter_by_contract(&m.trading.address),
+        [ChangeExecuted { id }.to_xdr(&env, &m.trading.address)]
+    );
+    assert_eq!(config_of(&m).side_cap, 5_000 * UNIT);
+    assert_eq!(pending_change(&m, id), None);
+    assert_eq!(
+        m.trading.try_execute_propose(&id),
+        Err(Ok(Error::NoPendingChange))
+    );
+}
+
+#[test]
+fn execute_changes_the_oracle() {
+    let env = Env::default();
+    let m = market(&env);
+    let oracle = Address::generate(&env);
+
+    apply(&m, Change::Oracle(oracle.clone()));
+
+    assert_eq!(config_of(&m).oracle, oracle);
+}
+
+#[test]
+fn execute_hands_over_to_the_new_admin() {
+    let env = Env::default();
+    let m = market(&env);
+    let admin = Address::generate(&env);
+
+    apply(&m, Change::Admin(admin.clone()));
+    m.trading.propose(&Change::SideCap(UNIT));
+
+    assert_eq!(env.auths()[0].0, admin);
+}
+
+#[test]
+fn execute_requires_the_admin_signature() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = m.trading.propose(&Change::SideCap(5_000 * UNIT));
+    env.ledger().set_timestamp(NOW + 300);
+    env.set_auths(&[]);
+
+    assert!(m.trading.try_execute_propose(&id).is_err());
+    assert_eq!(config_of(&m).side_cap, 100_000 * UNIT);
 }
