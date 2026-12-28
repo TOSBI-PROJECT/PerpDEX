@@ -10,10 +10,10 @@ use soroban_sdk::{
 use vault::{Vault, VaultClient};
 
 use crate::{
-    fee, is_liquidatable, notional, payout, pnl, price::price, quantity, Change, ChangeExecuted,
-    ChangeProposed, CloseReason, Config, Direction, Error, Key, Order, OrderCancelled,
-    OrderExecuted, OrderSetted, PendingChange, Position, PositionClosed, PositionOpened,
-    PositionRecord, PositionStatus, TpSlUpdated, Trading, TradingClient,
+    fee, is_liquidatable, notional, payout, pnl, price::price, quantity, Change, ChangeCancelled,
+    ChangeExecuted, ChangeProposed, CloseReason, Config, Direction, Error, Key, Order,
+    OrderCancelled, OrderExecuted, OrderSetted, PendingChange, Position, PositionClosed,
+    PositionOpened, PositionRecord, PositionStatus, TpSlUpdated, Trading, TradingClient,
 };
 
 const NOW: u64 = 1_000_000;
@@ -2281,4 +2281,51 @@ fn execute_requires_the_admin_signature() {
 
     assert!(m.trading.try_execute_propose(&id).is_err());
     assert_eq!(config_of(&m).side_cap, 100_000 * UNIT);
+}
+
+#[test]
+fn cancel_removes_only_that_change() {
+    let env = Env::default();
+    let m = market(&env);
+    let first = m.trading.propose(&Change::SideCap(5_000 * UNIT));
+    let second = m.trading.propose(&upgrade(&env));
+
+    m.trading.cancel_propose(&first);
+
+    assert_eq!(env.auths()[0].0, m.admin);
+    assert_eq!(
+        env.events().all().filter_by_contract(&m.trading.address),
+        [ChangeCancelled { id: first }.to_xdr(&env, &m.trading.address)]
+    );
+    assert_eq!(pending_change(&m, first), None);
+    assert!(pending_change(&m, second).is_some());
+
+    env.ledger().set_timestamp(NOW + 300);
+    assert_eq!(
+        m.trading.try_execute_propose(&first),
+        Err(Ok(Error::NoPendingChange))
+    );
+    assert_eq!(config_of(&m).side_cap, 100_000 * UNIT);
+}
+
+#[test]
+fn cancel_refuses_an_unknown_id() {
+    let env = Env::default();
+    let m = market(&env);
+
+    assert_eq!(
+        m.trading.try_cancel_propose(&99),
+        Err(Ok(Error::NoPendingChange))
+    );
+}
+
+#[test]
+fn cancel_requires_the_admin_signature() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = m.trading.propose(&Change::SideCap(5_000 * UNIT));
+    env.set_auths(&[]);
+
+    assert!(m.trading.try_cancel_propose(&id).is_err());
+    assert!(pending_change(&m, id).is_some());
 }

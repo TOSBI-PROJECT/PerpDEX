@@ -131,6 +131,12 @@ pub struct ChangeExecuted {
 }
 
 #[contractevent]
+pub struct ChangeCancelled {
+    #[topic]
+    pub id: u64,
+}
+
+#[contractevent]
 pub struct PositionOpened {
     pub position_id: BytesN<32>,
     pub trader: Address,
@@ -614,6 +620,17 @@ impl Trading {
         }
         env.storage().instance().set(&Key::Config, &config);
         ChangeExecuted { id }.publish(&env);
+        Ok(())
+    }
+    pub fn cancel_propose(env: Env, id: u64) -> Result<(), Error> {
+        config(&env).admin.require_auth();
+        let pending: PendingChange = env
+            .storage()
+            .persistent()
+            .get(&Key::Change(id))
+            .ok_or(Error::NoPendingChange)?;
+        env.storage().persistent().remove(&Key::Change(id));
+        ChangeCancelled { id }.publish(&env);
         Ok(())
     }
 }
