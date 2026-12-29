@@ -1,8 +1,10 @@
 # Database
 
-**Proposed.** PostgreSQL holds a copy of chain state plus the keeper log. The
+PostgreSQL holds a copy of chain state plus the keeper log. The
 chain is the source of truth. Amounts and prices are `NUMERIC(39,0)` holding the
 raw 7-decimal integers, so no precision is lost.
+
+Migrations are plain `.sql` files run with `node-pg-migrate`; queries use `pg`.
 
 ```sql
 CREATE TABLE indexer_cursor (
@@ -40,16 +42,18 @@ CREATE TABLE positions (
   pnl           NUMERIC(39,0),
   payout        NUMERIC(39,0),
   opened_at     TIMESTAMPTZ NOT NULL,
-  closed_at     TIMESTAMPTZ
+  closed_at     TIMESTAMPTZ,
+  CHECK ((status = 'open') = (close_reason IS NULL)),
+  CHECK ((status = 'liquidated') = (close_reason IS NOT DISTINCT FROM 'liquidation'))
 );
-CREATE INDEX positions_trader ON positions (trader, status);
+CREATE INDEX positions_trader ON positions (trader, opened_at DESC, id DESC);
 CREATE INDEX positions_open ON positions (asset) WHERE status = 'open';
 
 CREATE TABLE orders (
   id           BIGINT PRIMARY KEY,
   trader       TEXT NOT NULL,
-  asset        TEXT NOT NULL,
-  direction    TEXT NOT NULL,
+  asset        TEXT NOT NULL CHECK (asset IN ('XLM','BTC','ETH')),
+  direction    TEXT NOT NULL CHECK (direction IN ('long','short')),
   collateral   NUMERIC(39,0) NOT NULL,
   open_fee     NUMERIC(39,0) NOT NULL,
   leverage     SMALLINT NOT NULL,
@@ -57,9 +61,10 @@ CREATE TABLE orders (
   status       TEXT NOT NULL CHECK (status IN ('pending','executed','cancelled')),
   position_id  TEXT REFERENCES positions (id),
   placed_at    TIMESTAMPTZ NOT NULL,
-  updated_at   TIMESTAMPTZ NOT NULL
+  updated_at   TIMESTAMPTZ NOT NULL,
+  CHECK ((status = 'executed') = (position_id IS NOT NULL))
 );
-CREATE INDEX orders_trader ON orders (trader, status);
+CREATE INDEX orders_trader ON orders (trader, placed_at DESC, id DESC);
 CREATE INDEX orders_pending ON orders (asset) WHERE status = 'pending';
 
 CREATE TABLE keeper_attempts (

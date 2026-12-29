@@ -1,0 +1,16 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      # local development only
+      POSTGRES_USER: perpdex
+      POSTGRES_PASSWORD: perpdex
+      POSTGRES_DB: perpdex
+    ports:
+      # 5433: a Postgres installed on the host already owns 5432
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  pgdata:

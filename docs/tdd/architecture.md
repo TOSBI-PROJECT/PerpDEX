@@ -24,7 +24,8 @@ triggers, serves and hands out test tUSDC; it never holds a trader's key.
 contracts/
   vault/src/          lib.rs, test.rs
   trading/src/        lib.rs, types.rs, price.rs, math.rs, test.rs
-backend/              one NestJS codebase
+database/             its own package: migrations/*.sql, node-pg-migrate
+backend/              one NestJS codebase, one main.ts per process
   src/api/
   src/indexer/
   src/keeper/

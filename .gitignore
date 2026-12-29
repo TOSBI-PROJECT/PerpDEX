@@ -6,3 +6,6 @@ target/
 .stellar/
 test_snapshots/
 .dev.vars
+.env
+node_modules/
+dist/

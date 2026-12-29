@@ -51,7 +51,7 @@ Each run:
 ## Failure handling
 
 - Each process restarts on its own. On Railway the three share one service under a
-  process manager (chosen in step 4.1), and a container restart takes all three
+  process manager, PM2 (`pm2-runtime`), and a container restart takes all three
   down.
 - The keeper sees only what the indexer wrote. **If the indexer stops, new
   positions and orders are not liquidated or executed.**
