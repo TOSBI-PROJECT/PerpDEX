@@ -96,7 +96,6 @@ pub struct Order {
     pub direction: Direction,
     pub collateral: i128,
     pub leverage: u32,
-    pub open_fee: i128,
     pub limit_price: i128,
 }
 
@@ -118,7 +117,6 @@ pub struct PendingChange {
 
 #[contractevent]
 pub struct ChangeProposed {
-    #[topic]
     pub id: u64,
     pub change: Change,
     pub eta: u64,
@@ -126,13 +124,11 @@ pub struct ChangeProposed {
 
 #[contractevent]
 pub struct ChangeExecuted {
-    #[topic]
     pub id: u64,
 }
 
 #[contractevent]
 pub struct ChangeCancelled {
-    #[topic]
     pub id: u64,
 }
 
@@ -151,7 +147,6 @@ pub struct PositionOpened {
 
 #[contractevent]
 pub struct PositionClosed {
-    #[topic]
     pub position_id: BytesN<32>,
     pub status: PositionStatus,
     pub pnl: i128,
@@ -169,7 +164,6 @@ pub struct OrderSetted {
     pub direction: Direction,
     pub collateral: i128,
     pub leverage: u32,
-    pub open_fee: i128,
     pub limit_price: i128,
 }
 
@@ -381,7 +375,6 @@ impl Trading {
             direction,
             collateral,
             leverage,
-            open_fee,
             limit_price,
         };
         set_persistent(&env, &Key::Order(order_id), &order);
@@ -392,7 +385,6 @@ impl Trading {
             direction,
             collateral,
             leverage,
-            open_fee,
             limit_price,
         }
         .publish(&env);
@@ -410,7 +402,7 @@ impl Trading {
         token(&env, &config).transfer(
             &env.current_contract_address(),
             &order.owner,
-            &(order.collateral + order.open_fee),
+            &(order.collateral + fee(notional(order.collateral, order.leverage))),
         );
         OrderCancelled { order_id }.publish(&env);
         Ok(())
@@ -433,7 +425,7 @@ impl Trading {
         token(&env, &config).transfer(
             &env.current_contract_address(),
             &config.vault,
-            &order.open_fee,
+            &fee(notional(order.collateral, order.leverage)),
         );
         let position_id = start_position(
             &env,

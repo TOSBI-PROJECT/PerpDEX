@@ -1068,7 +1068,6 @@ fn limit_order_stores_the_order_under_increasing_ids() {
             direction: Direction::Long,
             collateral: 100 * UNIT,
             leverage: 10,
-            open_fee: UNIT,
             limit_price: 3_800_000,
         })
     );
@@ -1103,7 +1102,6 @@ fn limit_order_publishes_event() {
             asset: symbol_short!("XLM"),
             direction: Direction::Long,
             collateral: 100 * UNIT,
-            open_fee: UNIT,
             leverage: 10,
             limit_price: 3_800_000,
         }
@@ -2007,7 +2005,8 @@ fn check_funds(env: &Env, m: &Market<'_>, positions: u64, orders: u64, context: 
         }
         for n in 1..=orders {
             if let Some(order) = storage.get::<_, Order>(&Key::Order(n)) {
-                held += order.collateral + order.open_fee;
+                held +=
+                    order.collateral + (order.collateral * order.leverage as i128 + 999) / 1_000;
             }
         }
     });

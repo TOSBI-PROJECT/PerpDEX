@@ -83,7 +83,7 @@ vault cannot reserve the notional).
     applies it. `Upgrade` uses `update_current_contract`.
   - `execute_propose` and `cancel_propose` return `Result<(), Error>`; an unknown id is
     `NoPendingChange`.
-  - Events `ChangeProposed` (id (topic), change, eta), `ChangeExecuted` (id) and
+  - Events `ChangeProposed` (id, change, eta), `ChangeExecuted` (id) and
     `ChangeCancelled` (id).
 - New code must still read the stored data.
 
@@ -129,8 +129,9 @@ vault cannot reserve the notional).
     leverage outside 1 to 20, an unknown market, `limit_price <= 0`
     (`InvalidAmount`) and a notional above the side cap.
   - Stored order: `Order { owner, asset, direction, collateral, leverage,
-    open_fee, limit_price }`. The fee is stored so that `cancel_limit` returns
-    what was taken even if an upgrade changes the rate.
+    limit_price }`. The fee is not stored: `cancel_limit` and `execute_limit`
+    compute it again, so an upgrade that changes the rate needs no pending
+    orders.
   - Cancelling or executing removes the order; a missing order is
     `OrderNotPending`.
   - `NextOrder` starts so that the first id is 1.
@@ -165,8 +166,8 @@ vault cannot reserve the notional).
 | Event | Fields | Emitted on |
 | --- | --- | --- |
 | `PositionOpened` | position_id, trader, asset, direction, collateral, leverage, notional, quantity, entry_price | market open, limit execution |
-| `PositionClosed` | position_id (topic), close_price, close_ts, status, pnl, payout, reason | every ended position, liquidation included |
-| `OrderSetted` | order_id, trader, asset, direction, collateral, open_fee, leverage, limit_price | limit order placed |
+| `PositionClosed` | position_id, close_price, close_ts, status, pnl, payout, reason | every ended position, liquidation included |
+| `OrderSetted` | order_id, trader, asset, direction, collateral, leverage, limit_price | limit order placed |
 | `OrderCancelled` | order_id | limit order cancelled |
 | `OrderExecuted` | order_id, position_id | limit order executed |
 | `TpSlUpdated` | position_id, take_profit, stop_loss (empty means cleared) | `set_tp_sl` |

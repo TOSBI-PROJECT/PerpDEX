@@ -36,7 +36,7 @@ there is no login.
 Connect to `/ws?trader=G...`. The server sends:
 
 ```json
-{ "type": "position", "data": { "id": "…", "status": "open" } }
+{ "type": "position", "data": { "id": "…", "status": "opened" } }
 { "type": "order", "data": { "id": "12", "status": "executed" } }
 ```
 

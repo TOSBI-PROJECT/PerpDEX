@@ -99,6 +99,11 @@ echo "trading $TRADING"
 ADMIN_SECRET=$(stellar keys secret perpdex-admin)
 KEEPER_SECRET=$(stellar keys secret perpdex-keeper)
 FAUCET_SECRET=$(stellar keys secret "$ISSUER_KEY")
+# set by hand (D-17); the rewrite below must not drop them
+START_LEDGER=$(var START_LEDGER)
+RPC_URL=$(var RPC_URL)
+RPC_URL=${RPC_URL:-https://soroban-testnet.stellar.org}
+DATABASE_URL=$(var DATABASE_URL)
 cat >"$VARS" <<EOF
 VAULT_ID=$VAULT
 TRADING_ID=$TRADING
@@ -106,6 +111,9 @@ ORACLE_ID=$ORACLE
 ADMIN_SECRET=$ADMIN_SECRET
 KEEPER_SECRET=$KEEPER_SECRET
 FAUCET_SECRET=$FAUCET_SECRET
+START_LEDGER=$START_LEDGER
+RPC_URL=$RPC_URL
+DATABASE_URL=$DATABASE_URL
 EOF
 echo "wrote $VARS"
 

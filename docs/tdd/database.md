@@ -36,18 +36,18 @@ CREATE TABLE positions (
   entry_price   NUMERIC(39,0) NOT NULL,
   take_profit   NUMERIC(39,0),
   stop_loss     NUMERIC(39,0),
-  status        TEXT NOT NULL CHECK (status IN ('open','closed','liquidated')),
+  status        TEXT NOT NULL CHECK (status IN ('opened','closed','liquidated')),
   close_reason  TEXT CHECK (close_reason IN ('manual','take_profit','stop_loss','liquidation')),
   close_price   NUMERIC(39,0),
   pnl           NUMERIC(39,0),
   payout        NUMERIC(39,0),
   opened_at     TIMESTAMPTZ NOT NULL,
   closed_at     TIMESTAMPTZ,
-  CHECK ((status = 'open') = (close_reason IS NULL)),
+  CHECK ((status = 'opened') = (close_reason IS NULL)),
   CHECK ((status = 'liquidated') = (close_reason IS NOT DISTINCT FROM 'liquidation'))
 );
 CREATE INDEX positions_trader ON positions (trader, opened_at DESC, id DESC);
-CREATE INDEX positions_open ON positions (asset) WHERE status = 'open';
+CREATE INDEX positions_open ON positions (asset) WHERE status = 'opened';
 
 CREATE TABLE orders (
   id           BIGINT PRIMARY KEY,
@@ -55,7 +55,6 @@ CREATE TABLE orders (
   asset        TEXT NOT NULL CHECK (asset IN ('XLM','BTC','ETH')),
   direction    TEXT NOT NULL CHECK (direction IN ('long','short')),
   collateral   NUMERIC(39,0) NOT NULL,
-  open_fee     NUMERIC(39,0) NOT NULL,
   leverage     SMALLINT NOT NULL,
   limit_price  NUMERIC(39,0) NOT NULL,
   status       TEXT NOT NULL CHECK (status IN ('pending','executed','cancelled')),
