@@ -41,6 +41,13 @@ Stellar testnet only. **Proposed**, except hosting and anything that cites a `D-
 - `trading` is upgraded through its 5-minute timelock (D-21) and keeps its
   address and positions. `vault` has no upgrade path.
 
+## Website
+
+Local only for now. With the backend running: `npm ci` and `npm run dev` in
+`frontend/`, then open `http://localhost:3001` with Freighter set to Testnet.
+`NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_RPC_URL` and `NEXT_PUBLIC_TRADING_ID` override
+the testnet defaults in `src/lib/config.ts`.
+
 ## Integrating `tosbi` (plan phase 6)
 
 `tosbi` integrates with PerpDEX, not the other way round. Once PerpDEX is built:
@@ -61,6 +68,7 @@ Stellar testnet only. **Proposed**, except hosting and anything that cites a `D-
 | `RPC_URL`, `NETWORK_PASSPHRASE` | Stellar RPC |
 | `TRADING_ID`, `VAULT_ID`, `ORACLE_ID` | Contract ids |
 | `START_LEDGER` | First ledger the indexer reads (D-17) |
+| `WEB_ORIGIN` | Website origin the api allows (default `http://localhost:3001`) |
 
 Secrets live in environment variables and are never committed. The admin key is
 never on the backend.

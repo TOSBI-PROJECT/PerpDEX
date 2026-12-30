@@ -41,6 +41,7 @@ Everything here is approved. The exact rules are in the other docs; parts marked
 | D-18 | Instance storage is extended on every configuration read | Same as `tosbi`; one place per contract |
 | D-19 | Own "Get tUSDC" button: trustline, then our faucet | The trader stays on our website |
 | D-20 | The faucet in `api` holds `tosbi`'s issuer key | No extra account; testnet money has no value |
+| D-22 | The website runs on port 3001 and the api allows that origin only; charts, mark price and PnL on screen come from Binance, orders fill at Reflector (2026-12-31) | A live chart like an exchange; the two prices can differ by a few tenths of a percent |
 | D-21 | The `trading` admin changes code, oracle, side cap and admin through a 5-minute timelock | As `tosbi`; a change is visible before it applies |
 
 ## Risks accepted (testnet only)

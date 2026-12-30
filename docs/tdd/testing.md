@@ -9,7 +9,10 @@ passes it.
 | Backend unit | Jest | Pure functions, fake RPC |
 | Backend integration | Jest | Real PostgreSQL |
 | Website | Playwright | Wallet connect, open and close, position list |
+| Website unit | Vitest | Money functions |
 | End to end | script | Testnet deployment |
+
+The Playwright test (`frontend/e2e`, `npm run test:e2e`) trades on testnet with a throwaway key in place of Freighter and needs the backend running, so CI does not run it.
 
 ## CI
 
