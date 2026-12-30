@@ -23,6 +23,15 @@ export function createChain(server: rpc.Server, secret: string, tradingId: strin
         return {price: data.price / 10n ** BigInt(decimals - 7), timestamp: Number(data.timestamp)};
     }
 
+    // The contract has no view for side_cap, so read it from the instance storage.
+    async function sideCap(): Promise<bigint> {
+        const {val} = await server.getContractData(tradingId, xdr.ScVal.scvLedgerKeyContractInstance());
+        if (val.type !== 'contractData' || val.contractData.val.type !== 'scvContractInstance') throw new Error('No contract instance');
+        const config = val.contractData.val.instance.storage?.find((item) => scValToNative(item.key)[0] === 'Config');
+        if (!config) throw new Error('No Config');
+        return scValToNative(config.val).side_cap;
+    }
+
     async function call(action: Action, id: string) {
         const arg = action === 'execute_limit'
             ? nativeToScVal(BigInt(id), { type: 'u64' })
@@ -36,5 +45,5 @@ export function createChain(server: rpc.Server, secret: string, tradingId: strin
         return sent.hash;
     }
 
-    return {price, call};
+    return {price, call, read, sideCap};
 }

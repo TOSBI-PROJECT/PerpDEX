@@ -5,8 +5,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
-    "start:api": "node --env-file-if-exists=.env dist/api/main.js",
+    "test": "vitest run --no-file-parallelism",
+    "start:api": "node --env-file-if-exists=../.dev.vars --env-file-if-exists=.env dist/api/main.js",
     "start:indexer": "node --env-file-if-exists=../.dev.vars --env-file-if-exists=.env dist/indexer/main.js",
     "start:keeper": "node --env-file-if-exists=../.dev.vars --env-file-if-exists=.env dist/keeper/main.js"
   },
@@ -17,11 +17,13 @@
     "@stellar/stellar-sdk": "^17.5.0",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
-    "rxjs": "^7.8.2"
+    "rxjs": "^7.8.2",
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",
     "@types/pg": "^8.23.1",
+    "@types/ws": "^8.18.2",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }
