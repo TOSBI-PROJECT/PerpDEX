@@ -79,6 +79,19 @@ test('a trader gets tUSDC, trades and sees the history', async ({ page }) => {
     await expect(positions.getByRole('button', { name: 'Open orders (0)' })).toBeVisible();
   });
 
+  await test.step('a limit order the price already reached is filled by the keeper', async () => {
+    await page.getByRole('button', { name: 'Limit', exact: true }).click();
+    const price = Number(await page.locator('.trade .kv', { hasText: 'Oracle price now' }).locator('span').last().innerText());
+    await page.getByRole('textbox', { name: 'Limit price' }).fill((price * 1.5).toFixed(5));
+    await review.click();
+    await expect(status).toHaveText('Limit order placed.');
+    await positions.getByRole('button', { name: /^Positions/ }).click();
+    await expect(positions.getByRole('button', { name: 'Positions (1)' })).toBeVisible();
+    await expect(positions.getByRole('button', { name: 'Open orders (0)' })).toBeVisible();
+    await rows.first().getByRole('button', { name: 'Close' }).click();
+    await expect(status).toHaveText('Position closed.');
+  });
+
   await test.step('see it in the portfolio and the vault', async () => {
     await page.getByRole('button', { name: 'Portfolio' }).click();
     await expect(page.locator('tbody tr')).toContainText(['XLM-PERP']);
