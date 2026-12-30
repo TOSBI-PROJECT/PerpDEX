@@ -27,6 +27,9 @@ const app = await NestFactory.create(ApiModule.register(pool, {
     price: chain.price,
     sideCap: chain.sideCap,
     ...faucet,
-}));
+}), {
+    // the website runs on another port, so the browser needs this
+    cors: {origin: process.env.WEB_ORIGIN ?? 'http://localhost:3001'},
+});
 await startEvents(app.getHttpServer(), pool, { connectionString: env('DATABASE_URL') });
 await app.listen(Number(process.env.PORT ?? 3000));

@@ -10,6 +10,7 @@ there is no login.
 - Times are ISO-8601 UTC.
 - `400` bad input, `404` unknown id, `503` database or RPC unavailable.
 - Errors: `{ "error": "<message>" }`.
+- CORS allows one origin, the website: `WEB_ORIGIN`, default `http://localhost:3001` (D-22).
 
 ## REST
 
