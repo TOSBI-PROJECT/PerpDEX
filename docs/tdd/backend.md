@@ -5,7 +5,7 @@
 ## Loops (approved)
 
 Each process waits only after a run has finished (`setTimeout`, not
-`setInterval`), so runs never overlap. The indexer waits 5 seconds, the keeper 30
+`setInterval`), so runs never overlap. The indexer waits 5 seconds, the keeper 3
 seconds (configurable).
 
 ## Indexer
@@ -20,8 +20,10 @@ seconds (configurable).
 4. If the RPC returns a full page, read the next one at once. When nothing newer
    is left, set `caught_up_at`, even if there were no events (D-17).
 
-- A page that is not full does not prove the indexer has caught up: the RPC docs
-  do not say how many ledgers one call scans. Check this in step 4.2.
+- A page that is not full does not prove the indexer has caught up: one call
+  scans at most 10,000 ledgers (`LedgerScanLimit` in the stellar-rpc source, not
+  in its docs). It has caught up only when the page is not full **and** the
+  returned cursor's ledger is at or past `latestLedger`.
 - Replaying the same events changes nothing.
 - The RPC keeps events for about 7 days by default. If a saved cursor is older,
   stop and alert; do not skip silently.
@@ -42,7 +44,9 @@ Each run:
    number). Record each attempt in `keeper_attempts`.
 
 - A failed liquidation or TP/SL is tried again on the next run. A failing limit
-  order waits 30 s, doubling up to 15 minutes (D-16).
+  order waits 30 s, doubling up to 15 minutes (D-16). A
+  `TriggerNotReached` failure (the price moved before the call) is recorded but
+  does not count towards that wait.
 - A call that fails simulation is not sent, so it costs no fee.
 - The contract re-checks every condition, so a stale row only causes a rejected
   call, never a wrong payment.

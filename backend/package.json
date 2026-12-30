@@ -8,7 +8,7 @@
     "test": "vitest run",
     "start:api": "node --env-file-if-exists=.env dist/api/main.js",
     "start:indexer": "node --env-file-if-exists=../.dev.vars --env-file-if-exists=.env dist/indexer/main.js",
-    "start:keeper": "node --env-file-if-exists=.env dist/keeper/main.js"
+    "start:keeper": "node --env-file-if-exists=../.dev.vars --env-file-if-exists=.env dist/keeper/main.js"
   },
   "dependencies": {
     "@nestjs/common": "^12.8.0",

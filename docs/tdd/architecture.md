@@ -121,7 +121,7 @@ sequenceDiagram
     participant V as vault
     Trader->>T: limit_order, collateral + opening fee
     T->>T: hold both, order pending
-    loop every 30 s
+    loop every 3 s
         K->>K: price reached?
     end
     K->>T: execute_limit
