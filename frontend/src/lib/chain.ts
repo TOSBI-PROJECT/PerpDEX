@@ -65,14 +65,14 @@ export async function openPosition(
     xdr.ScVal.scvU32(order.leverage),
     i128(order.acceptablePrice),
   ), true);
-  return Buffer.from(scValToNative(result!)).toString('hex'); // the new position id
+  return String(scValToNative(result!)); // the new position id, a u64
 }
 
 const optional = (value: bigint | null) => (value === null ? xdr.ScVal.scvVoid() : i128(value));
-const bytes = (id: string) => xdr.ScVal.scvBytes(Buffer.from(id, 'hex'));
+const u64 = (id: string) => nativeToScVal(BigInt(id), { type: 'u64' });
 
 export const setTpSl = (address: string, id: string, takeProfit: bigint | null, stopLoss: bigint | null) =>
-  submit(address, trading.call('set_tp_sl', bytes(id), optional(takeProfit), optional(stopLoss)), true);
+  submit(address, trading.call('set_tp_sl', u64(id), optional(takeProfit), optional(stopLoss)), true);
 
 export const placeLimit = (
   address: string,
@@ -89,8 +89,8 @@ export const placeLimit = (
   ), true);
 
 export const cancelLimit = (address: string, id: string) =>
-  submit(address, trading.call('cancel_limit', nativeToScVal(BigInt(id), { type: 'u64' })), true);
+  submit(address, trading.call('cancel_limit', u64(id)), true);
 
 export function closePosition(address: string, id: string, acceptablePrice: bigint) {
-  return submit(address, trading.call('close_position', xdr.ScVal.scvBytes(Buffer.from(id, 'hex')), i128(acceptablePrice)), true);
+  return submit(address, trading.call('close_position', u64(id), i128(acceptablePrice)), true);
 }

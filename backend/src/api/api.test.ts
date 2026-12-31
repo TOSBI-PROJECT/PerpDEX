@@ -11,14 +11,16 @@ const url = process.env.DATABASE_URL ?? 'postgres://perpdex:perpdex@localhost:54
 const pool = new pg.Pool({ connectionString: url, options: '-c search_path=test_http' });
 
 const trader = Keypair.random().publicKey();
-const positionId = '1'.padStart(64, '0');
+const positionId = '9007199254740993'; // above 2^53
 let app: INestApplication;
 let base: string;
 
 beforeAll(async () => {
-  const sql = readFileSync(new URL('../../../database/migrations/0001_init.sql', import.meta.url), 'utf8');
+  const sql = ['0001_init', '0002_position_id_bigint']
+    .map((name) => readFileSync(new URL(`../../../database/migrations/${name}.sql`, import.meta.url), 'utf8').split('-- Down Migration')[0])
+    .join('\n');
   await pool.query('DROP SCHEMA IF EXISTS test_http CASCADE; CREATE SCHEMA test_http');
-  await pool.query(sql.split('-- Down Migration')[0]!);
+  await pool.query(sql);
   await pool.query(
     `INSERT INTO positions (id, trader, asset, direction, collateral, leverage, notional, quantity,
        entry_price, status, opened_at)
@@ -68,7 +70,7 @@ describe('GET /positions', () => {
   });
 
   it('answers 400 for a cursor that is not a position id', async () => {
-    expect(await get(`/positions?trader=${trader}&cursor=7`))
+    expect(await get(`/positions?trader=${trader}&cursor=abc`))
       .toEqual({ status: 400, body: { error: 'invalid cursor' } });
   });
 
@@ -80,8 +82,10 @@ describe('GET /positions', () => {
   });
 
   it('answers 404 for an unknown id', async () => {
-    expect(await get(`/positions/${'f'.repeat(64)}`))
-      .toEqual({ status: 404, body: { error: 'position not found' } });
+    for (const id of ['99', 'f'.repeat(64)]) {
+      expect(await get(`/positions/${id}`))
+        .toEqual({ status: 404, body: { error: 'position not found' } });
+    }
   });
 });
 

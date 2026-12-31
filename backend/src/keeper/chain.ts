@@ -33,9 +33,7 @@ export function createChain(server: rpc.Server, secret: string, tradingId: strin
     }
 
     async function call(action: Action, id: string) {
-        const arg = action === 'execute_limit'
-            ? nativeToScVal(BigInt(id), { type: 'u64' })
-            : xdr.ScVal.scvBytes(Buffer.from(id, 'hex'));
+        const arg = nativeToScVal(BigInt(id), { type: 'u64' });
         const tx = await server.prepareTransaction(await build(tradingId, action, arg));
         tx.sign(keypair);
         const sent = await server.sendTransaction(tx);

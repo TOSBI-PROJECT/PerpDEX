@@ -84,7 +84,7 @@ export class ApiService {
             `SELECT * FROM positions
             WHERE trader = $1
             AND ($2::text IS NULL OR status = $2)
-            AND ($3::text IS NULL OR (opened_at, id) < (SELECT opened_at, id FROM positions WHERE id = $3))
+            AND ($3::bigint IS NULL OR (opened_at, id) < (SELECT opened_at, id FROM positions WHERE id = $3))
             ORDER BY opened_at DESC, id DESC
             LIMIT $4`,
             [trader, status, cursor, PAGE_SIZE + 1],

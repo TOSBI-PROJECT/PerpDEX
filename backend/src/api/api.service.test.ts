@@ -8,9 +8,11 @@ const url = process.env.DATABASE_URL ?? 'postgres://perpdex:perpdex@localhost:54
 const pool = new pg.Pool({ connectionString: url, options: '-c search_path=test_api' });
 
 beforeAll(async () => {
-  const sql = readFileSync(new URL('../../../database/migrations/0001_init.sql', import.meta.url), 'utf8');
+  const sql = ['0001_init', '0002_position_id_bigint']
+    .map((name) => readFileSync(new URL(`../../../database/migrations/${name}.sql`, import.meta.url), 'utf8').split('-- Down Migration')[0])
+    .join('\n');
   await pool.query('DROP SCHEMA IF EXISTS test_api CASCADE; CREATE SCHEMA test_api');
-  await pool.query(sql.split('-- Down Migration')[0]!);
+  await pool.query(sql);
 });
 beforeEach(() => pool.query('TRUNCATE orders, positions'));
 afterAll(() => pool.end());
@@ -23,7 +25,7 @@ const service = new ApiService(pool, {
   sendUsdc: async () => '',
 });
 
-const id = (n: number) => n.toString(16).padStart(64, '0');
+const id = (n: number) => String(n);
 
 const at = (second: number) => new Date(Date.UTC(2026, 11, 1, 0, 0, second));
 

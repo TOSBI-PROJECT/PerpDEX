@@ -25,7 +25,7 @@ CREATE TABLE chain_events (
 );
 
 CREATE TABLE positions (
-  id            TEXT PRIMARY KEY,         -- 64 hex characters
+  id            BIGINT PRIMARY KEY,       -- u64 on chain
   trader        TEXT NOT NULL,
   asset         TEXT NOT NULL CHECK (asset IN ('XLM','BTC','ETH')),
   direction     TEXT NOT NULL CHECK (direction IN ('long','short')),
@@ -58,7 +58,7 @@ CREATE TABLE orders (
   leverage     SMALLINT NOT NULL,
   limit_price  NUMERIC(39,0) NOT NULL,
   status       TEXT NOT NULL CHECK (status IN ('pending','executed','cancelled')),
-  position_id  TEXT REFERENCES positions (id),
+  position_id  BIGINT REFERENCES positions (id),
   placed_at    TIMESTAMPTZ NOT NULL,
   updated_at   TIMESTAMPTZ NOT NULL,
   CHECK ((status = 'executed') = (position_id IS NOT NULL))

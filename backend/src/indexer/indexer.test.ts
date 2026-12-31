@@ -9,9 +9,11 @@ const url = process.env.DATABASE_URL ?? 'postgres://perpdex:perpdex@localhost:54
 const pool = new pg.Pool({ connectionString: url, options: '-c search_path=test_indexer' });
 
 beforeAll(async () => {
-  const sql = readFileSync(new URL('../../../database/migrations/0001_init.sql', import.meta.url), 'utf8');
+  const sql = ['0001_init', '0002_position_id_bigint']
+    .map((name) => readFileSync(new URL(`../../../database/migrations/${name}.sql`, import.meta.url), 'utf8').split('-- Down Migration')[0])
+    .join('\n');
   await pool.query('DROP SCHEMA IF EXISTS test_indexer CASCADE; CREATE SCHEMA test_indexer');
-  await pool.query(sql.split('-- Down Migration')[0]!);
+  await pool.query(sql);
 });
 beforeEach(() =>
   pool.query('TRUNCATE indexer_cursor, chain_events, orders, positions'),
@@ -23,13 +25,12 @@ afterAll(() => pool.end());
 const TRADING = 'CCABDO7UZXYE4W6GVSEGSNNZTKSLFQGKXXQTH6OX7M7GKZ4Z6CUJNGZN';
 const VAULT = 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4';
 const TRADER = Keypair.random().publicKey();
-const POSITION = '00'.repeat(31) + '01';
+const POSITION = '9007199254740993'; // above 2^53, so a detour through Number would show
 
 const sym = (v: string) => nativeToScVal(v, { type: 'symbol' });
 const i128 = (v: bigint) => nativeToScVal(v, { type: 'i128' });
 const u32 = (v: number) => nativeToScVal(v, { type: 'u32' });
-const u64 = (v: number) => nativeToScVal(v, { type: 'u64' });
-const bytes = (hex: string) => xdr.ScVal.scvBytes(Buffer.from(hex, 'hex'));
+const u64 = (v: number | bigint) => nativeToScVal(v, { type: 'u64' });
 const address = (v: string) => new Address(v).toScVal();
 const optional = (v: bigint | null) => (v === null ? xdr.ScVal.scvVoid() : i128(v));
 
@@ -62,7 +63,7 @@ function event(name: string, fields: Record<string, xdr.ScVal>, extra: { contrac
 
 const opened = (overrides: Record<string, xdr.ScVal> = {}) =>
   event('position_opened', {
-    position_id: bytes(POSITION),
+    position_id: u64(BigInt(POSITION)),
     trader: address(TRADER),
     asset: sym('XLM'),
     direction: u32(0),
@@ -78,7 +79,7 @@ const closed = ({ status = 1, reason = 0, pnl = 500_000_000n, payout = 1_495_000
   event(
     'position_closed',
     {
-      position_id: bytes(POSITION),
+      position_id: u64(BigInt(POSITION)),
       status: u32(status),
       pnl: i128(pnl),
       payout: i128(payout),
@@ -89,7 +90,7 @@ const closed = ({ status = 1, reason = 0, pnl = 500_000_000n, payout = 1_495_000
   );
 
 const tpSl = (tp: bigint | null, sl: bigint | null) =>
-  event('tp_sl_updated', { position_id: bytes(POSITION), take_profit: optional(tp), stop_loss: optional(sl) });
+  event('tp_sl_updated', { position_id: u64(BigInt(POSITION)), take_profit: optional(tp), stop_loss: optional(sl) });
 
 const orderSetted = (orderId: number) =>
   event('order_setted', {
@@ -302,7 +303,7 @@ describe('orders', () => {
         {
           events: [
             opened(),
-            event('order_executed', { order_id: u64(1), position_id: bytes(POSITION) }),
+            event('order_executed', { order_id: u64(1), position_id: u64(BigInt(POSITION)) }),
             event('order_cancelled', { order_id: u64(2) }),
           ],
         },

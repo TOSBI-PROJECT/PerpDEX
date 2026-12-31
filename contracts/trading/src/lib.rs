@@ -28,12 +28,18 @@ pub struct Config {
 pub enum Key {
     Config,
     NextPosition,
-    Position(BytesN<32>),
+    Position(u64),
     Exposure(Symbol, Direction),
     NextOrder,
     Order(u64),
     NextChange,
     Change(u64),
+}
+
+/// The position key before the ids became `u64`, read only by `migrate_position`.
+#[contracttype]
+pub enum LegacyKey {
+    Position(BytesN<32>),
 }
 
 #[contracttype]
@@ -134,7 +140,7 @@ pub struct ChangeCancelled {
 
 #[contractevent]
 pub struct PositionOpened {
-    pub position_id: BytesN<32>,
+    pub position_id: u64,
     pub trader: Address,
     pub asset: Symbol,
     pub direction: Direction,
@@ -147,7 +153,7 @@ pub struct PositionOpened {
 
 #[contractevent]
 pub struct PositionClosed {
-    pub position_id: BytesN<32>,
+    pub position_id: u64,
     pub status: PositionStatus,
     pub pnl: i128,
     pub payout: i128,
@@ -175,12 +181,12 @@ pub struct OrderCancelled {
 #[contractevent]
 pub struct OrderExecuted {
     pub order_id: u64,
-    pub position_id: BytesN<32>,
+    pub position_id: u64,
 }
 
 #[contractevent]
 pub struct TpSlUpdated {
-    pub position_id: BytesN<32>,
+    pub position_id: u64,
     pub take_profit: Option<i128>,
     pub stop_loss: Option<i128>,
 }
@@ -246,7 +252,7 @@ impl Trading {
         collateral: i128,
         leverage: u32,
         acceptable_price: Option<i128>,
-    ) -> Result<BytesN<32>, Error> {
+    ) -> Result<u64, Error> {
         if collateral < MIN_COLLATERAL {
             return Err(Error::CollateralTooSmall);
         }
@@ -266,10 +272,10 @@ impl Trading {
     }
     pub fn close_position(
         env: Env,
-        position_id: BytesN<32>,
+        position_id: u64,
         acceptable_price: Option<i128>,
     ) -> Result<(), Error> {
-        let record = load_position(&env, &position_id)?;
+        let record = load_position(&env, position_id)?;
         record.position.owner.require_auth();
         if record.position.status != PositionStatus::Opened {
             return Err(Error::PositionNotOpen);
@@ -305,8 +311,8 @@ impl Trading {
         );
         Ok(())
     }
-    pub fn liquidate(env: Env, position_id: BytesN<32>) -> Result<(), Error> {
-        let record = load_position(&env, &position_id)?;
+    pub fn liquidate(env: Env, position_id: u64) -> Result<(), Error> {
+        let record = load_position(&env, position_id)?;
         if record.position.status != PositionStatus::Opened {
             return Err(Error::PositionNotOpen);
         }
@@ -407,7 +413,7 @@ impl Trading {
         OrderCancelled { order_id }.publish(&env);
         Ok(())
     }
-    pub fn execute_limit(env: Env, order_id: u64) -> Result<BytesN<32>, Error> {
+    pub fn execute_limit(env: Env, order_id: u64) -> Result<u64, Error> {
         let order: Order = env
             .storage()
             .persistent()
@@ -439,18 +445,18 @@ impl Trading {
         )?;
         OrderExecuted {
             order_id,
-            position_id: position_id.clone(),
+            position_id,
         }
         .publish(&env);
         Ok(position_id)
     }
     pub fn set_tp_sl(
         env: Env,
-        position_id: BytesN<32>,
+        position_id: u64,
         take_profit: Option<i128>,
         stop_loss: Option<i128>,
     ) -> Result<(), Error> {
-        let mut record = load_position(&env, &position_id)?;
+        let mut record = load_position(&env, position_id)?;
         record.position.owner.require_auth();
         if record.position.status != PositionStatus::Opened {
             return Err(Error::PositionNotOpen);
@@ -483,7 +489,7 @@ impl Trading {
         }
         record.take_profit = take_profit;
         record.stop_loss = stop_loss;
-        set_persistent(&env, &Key::Position(position_id.clone()), &record);
+        set_persistent(&env, &Key::Position(position_id), &record);
         TpSlUpdated {
             position_id,
             take_profit,
@@ -492,8 +498,8 @@ impl Trading {
         .publish(&env);
         Ok(())
     }
-    pub fn execute_tp_sl(env: Env, position_id: BytesN<32>) -> Result<(), Error> {
-        let record = load_position(&env, &position_id)?;
+    pub fn execute_tp_sl(env: Env, position_id: u64) -> Result<(), Error> {
+        let record = load_position(&env, position_id)?;
         if record.position.status != PositionStatus::Opened {
             return Err(Error::PositionNotOpen);
         }
@@ -536,8 +542,8 @@ impl Trading {
         );
         Ok(())
     }
-    pub fn get_position(env: Env, position_id: BytesN<32>) -> Result<Position, Error> {
-        let record = load_position(&env, &position_id)?;
+    pub fn get_position(env: Env, position_id: u64) -> Result<Position, Error> {
+        let record = load_position(&env, position_id)?;
         let mut position: Position = record.position;
         if position.status == PositionStatus::Opened {
             let config = config(&env);
@@ -545,6 +551,21 @@ impl Trading {
             position.mark_price = price;
         }
         Ok(position)
+    }
+    /// Moves a position opened before the `u64` ids to its new key. Anyone may call it: the record
+    /// is not changed, and the old key is gone afterwards, so it cannot overwrite anything twice.
+    pub fn migrate_position(env: Env, position_id: u64) -> Result<(), Error> {
+        let mut bytes = [0; 32];
+        bytes[24..].copy_from_slice(&position_id.to_be_bytes());
+        let old = LegacyKey::Position(BytesN::from_array(&env, &bytes));
+        let record: PositionRecord = env
+            .storage()
+            .persistent()
+            .get(&old)
+            .ok_or(Error::PositionNotFound)?;
+        env.storage().persistent().remove(&old);
+        set_persistent(&env, &Key::Position(position_id), &record);
+        Ok(())
     }
     pub fn propose(env: Env, change: Change) -> Result<u64, Error> {
         config(&env).admin.require_auth();
@@ -664,14 +685,14 @@ fn set_persistent<V: IntoVal<Env, Val>>(env: &Env, key: &Key, value: &V) {
         .extend_ttl(key, TTL_THRESHOLD, TTL_EXTEND_TO);
 }
 
-fn load_position(env: &Env, id: &BytesN<32>) -> Result<PositionRecord, Error> {
+fn load_position(env: &Env, id: u64) -> Result<PositionRecord, Error> {
     env.storage()
         .persistent()
-        .get(&Key::Position(id.clone()))
+        .get(&Key::Position(id))
         .ok_or(Error::PositionNotFound)
 }
 
-fn next_position_id(env: &Env) -> BytesN<32> {
+fn next_position_id(env: &Env) -> u64 {
     let next: u64 = env
         .storage()
         .instance()
@@ -679,9 +700,7 @@ fn next_position_id(env: &Env) -> BytesN<32> {
         .unwrap_or(0)
         + 1;
     env.storage().instance().set(&Key::NextPosition, &next);
-    let mut bytes = [0; 32];
-    bytes[24..].copy_from_slice(&next.to_be_bytes());
-    BytesN::from_array(env, &bytes)
+    next
 }
 
 fn start_position(
@@ -693,7 +712,7 @@ fn start_position(
     collateral: i128,
     leverage: u32,
     price: i128,
-) -> Result<BytesN<32>, Error> {
+) -> Result<u64, Error> {
     let notional = notional(collateral, leverage);
     if update_exposure(env, &asset, direction, notional) > config.side_cap {
         return Err(Error::SideCapExceeded);
@@ -723,9 +742,9 @@ fn start_position(
         stop_loss: None,
     };
     let id = next_position_id(env);
-    set_persistent(env, &Key::Position(id.clone()), &record);
+    set_persistent(env, &Key::Position(id), &record);
     PositionOpened {
-        position_id: id.clone(),
+        position_id: id,
         trader,
         asset,
         direction,
@@ -741,7 +760,7 @@ fn start_position(
 fn end_position(
     env: &Env,
     config: &Config,
-    position_id: BytesN<32>,
+    position_id: u64,
     mut record: PositionRecord,
     price: i128,
     pnl: i128,
@@ -775,7 +794,7 @@ fn end_position(
     };
     record.position.close_price = Some(price);
     record.position.close_ts = Some(env.ledger().timestamp());
-    set_persistent(env, &Key::Position(position_id.clone()), &record);
+    set_persistent(env, &Key::Position(position_id), &record);
     PositionClosed {
         position_id,
         status: record.position.status,

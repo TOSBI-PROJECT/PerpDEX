@@ -12,12 +12,14 @@ const pool = new pg.Pool({ connectionString: url, options: '-c search_path=test_
 // the name lets a test drop the LISTEN connection, and only that one
 const listenConfig = { connectionString: url, application_name: 'test-listen' };
 
-const id = (n: number) => n.toString(16).padStart(64, '0');
+const id = (n: number) => String(n);
 
 beforeAll(async () => {
-  const sql = readFileSync(new URL('../../../database/migrations/0001_init.sql', import.meta.url), 'utf8');
+  const sql = ['0001_init', '0002_position_id_bigint']
+    .map((name) => readFileSync(new URL(`../../../database/migrations/${name}.sql`, import.meta.url), 'utf8').split('-- Down Migration')[0])
+    .join('\n');
   await pool.query('DROP SCHEMA IF EXISTS test_events CASCADE; CREATE SCHEMA test_events');
-  await pool.query(sql.split('-- Down Migration')[0]!);
+  await pool.query(sql);
 });
 afterAll(() => pool.end());
 

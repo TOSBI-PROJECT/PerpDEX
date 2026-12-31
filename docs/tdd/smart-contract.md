@@ -47,15 +47,16 @@ deployment.
 | Function | Auth |
 | --- | --- |
 | `__constructor(admin, token, vault, oracle, side_cap)` | deployer |
-| `open_position(trader, asset, direction, collateral, leverage, acceptable_price: Option<i128>) -> BytesN<32>` | `trader` |
+| `open_position(trader, asset, direction, collateral, leverage, acceptable_price: Option<i128>) -> u64` | `trader` |
 | `close_position(position_id, acceptable_price: Option<i128>)` | owner |
 | `liquidate(position_id)` | anyone |
 | `get_position(position_id) -> Position` | view |
 | `limit_order(trader, asset, direction, collateral, leverage, limit_price) -> u64` | `trader` |
 | `cancel_limit(order_id)` | owner |
-| `execute_limit(order_id) -> BytesN<32>` | anyone |
+| `execute_limit(order_id) -> u64` | anyone |
 | `set_tp_sl(position_id, take_profit: Option<i128>, stop_loss: Option<i128>)` | owner |
 | `execute_tp_sl(position_id)` | anyone |
+| `migrate_position(position_id)` | anyone |
 | `propose(change: Change) -> u64` | admin |
 | `execute_propose(id: u64)` | admin, 5 minutes after the proposal |
 | `cancel_propose(id: u64)` | admin |
@@ -98,7 +99,7 @@ vault cannot reserve the notional).
 - While a position is liquidatable, `close_position` and `execute_tp_sl` are
   refused: liquidation wins (D-5).
 - Approved 2026-12-25:
-  - `open_position` takes `leverage: u32` and returns `Result<BytesN<32>, Error>`;
+  - `open_position` takes `leverage: u32` and returns `Result<u64, Error>`;
     `close_position` returns `Result<(), Error>`.
   - Open: the trader sends `collateral` to `trading` and the fee to `vault`, then
     `trading` calls `reserve(notional)`.
@@ -124,7 +125,7 @@ vault cannot reserve the notional).
   above. It opens at the current oracle price.
 - Approved 2026-12-25:
   - `limit_order` returns `Result<u64, Error>`, `cancel_limit` returns
-    `Result<(), Error>`, `execute_limit` returns `Result<BytesN<32>, Error>`.
+    `Result<(), Error>`, `execute_limit` returns `Result<u64, Error>`.
   - `limit_order` reads no price. It refuses collateral below the minimum,
     leverage outside 1 to 20, an unknown market, `limit_price <= 0`
     (`InvalidAmount`) and a notional above the side cap.
@@ -190,7 +191,9 @@ vault cannot reserve the notional).
 | `Position(id)` | persistent | position, kept after close |
 | `Order(u64)` | persistent | limit order |
 
-- The position id is a counter in the last 8 bytes of `BytesN<32>`, as in the mock.
+- The position id is a `u64` counter, separate from the order id counter. It was the last 8 bytes
+  of a `BytesN<32>` before; `migrate_position(position_id)` moves a position stored under that key.
+  Clients keep ids as strings or `BigInt`, never `Number`.
 - Persistent entries are extended to 30 days (threshold 7 days) only when written
   (D-1). There is no extend function; an archived entry is restored when needed
   (check the restore behaviour in step 2.1).

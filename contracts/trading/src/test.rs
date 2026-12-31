@@ -11,7 +11,7 @@ use vault::{Vault, VaultClient};
 
 use crate::{
     fee, is_liquidatable, notional, payout, pnl, price::price, quantity, Change, ChangeCancelled,
-    ChangeExecuted, ChangeProposed, CloseReason, Config, Direction, Error, Key, Order,
+    ChangeExecuted, ChangeProposed, CloseReason, Config, Direction, Error, Key, LegacyKey, Order,
     OrderCancelled, OrderExecuted, OrderSetted, PendingChange, Position, PositionClosed,
     PositionOpened, PositionRecord, PositionStatus, TpSlUpdated, Trading, TradingClient,
 };
@@ -391,7 +391,7 @@ fn open_long_moves_collateral_and_fee_and_reserves_notional() {
     assert_eq!(m.vault.balances(), (10_001 * UNIT, 1_000 * UNIT));
 }
 
-fn open(m: &Market<'_>, direction: Direction) -> BytesN<32> {
+fn open(m: &Market<'_>, direction: Direction) -> u64 {
     m.trading.open_position(
         &m.trader,
         &symbol_short!("XLM"),
@@ -402,13 +402,6 @@ fn open(m: &Market<'_>, direction: Direction) -> BytesN<32> {
     )
 }
 
-/// The counter sits big-endian in the last 8 bytes, as in the mock.
-fn position_id(env: &Env, n: u64) -> BytesN<32> {
-    let mut bytes = [0; 32];
-    bytes[24..].copy_from_slice(&n.to_be_bytes());
-    BytesN::from_array(env, &bytes)
-}
-
 #[test]
 fn open_position_stores_the_position_under_increasing_ids() {
     let env = Env::default();
@@ -417,8 +410,8 @@ fn open_position_stores_the_position_under_increasing_ids() {
     let first = open(&m, Direction::Long);
     let second = open(&m, Direction::Short);
 
-    assert_eq!(first, position_id(&env, 1));
-    assert_eq!(second, position_id(&env, 2));
+    assert_eq!(first, 1);
+    assert_eq!(second, 2);
     let stored: Option<PositionRecord> = env.as_contract(&m.trading.address, || {
         env.storage().persistent().get(&Key::Position(first))
     });
@@ -615,7 +608,7 @@ fn open_position_publishes_event() {
 
 /// Opens 100 tUSDC at 10x at 0.40, then moves XLM to `price` (14 decimals) and closes.
 /// Opening costs the trader 101 (leaving 899); the vault holds 10_001 and reserves 1_000.
-fn open_then_close(m: &Market<'_>, direction: Direction, price: i128) -> BytesN<32> {
+fn open_then_close(m: &Market<'_>, direction: Direction, price: i128) -> u64 {
     let id = open(m, direction);
     m.oracle.set(&symbol_short!("XLM"), &price, &NOW);
     m.trading.close_position(&id, &None);
@@ -713,7 +706,7 @@ fn close_position_requires_the_owner_signature() {
     assert!(m.trading.try_close_position(&second, &None).is_err());
 }
 
-fn try_close(m: &Market<'_>, id: &BytesN<32>, acceptable_price: Option<i128>) -> Result<(), Error> {
+fn try_close(m: &Market<'_>, id: &u64, acceptable_price: Option<i128>) -> Result<(), Error> {
     match m.trading.try_close_position(id, &acceptable_price) {
         Ok(_) => Ok(()),
         Err(error) => Err(error.unwrap()),
@@ -725,10 +718,7 @@ fn close_position_refuses_an_unknown_id() {
     let env = Env::default();
     let m = market(&env);
 
-    assert_eq!(
-        try_close(&m, &position_id(&env, 1), None),
-        Err(Error::PositionNotFound)
-    );
+    assert_eq!(try_close(&m, &1, None), Err(Error::PositionNotFound));
 }
 
 // Closing twice would pay the trader twice.
@@ -849,7 +839,7 @@ fn open_position_requires_the_trader_signature() {
 
 // Liquidation. 10x at 0.40: a long is liquidatable at 0.364, a short at 0.436.
 
-fn try_liquidate(m: &Market<'_>, id: &BytesN<32>) -> Result<(), Error> {
+fn try_liquidate(m: &Market<'_>, id: &u64) -> Result<(), Error> {
     match m.trading.try_liquidate(id) {
         Ok(_) => Ok(()),
         Err(error) => Err(error.unwrap()),
@@ -1001,10 +991,7 @@ fn liquidate_refuses_an_unknown_or_ended_position() {
     m.trading.close_position(&closed, &None);
     set_xlm(&m, 36_400_000_000_000);
 
-    assert_eq!(
-        try_liquidate(&m, &position_id(&env, 99)),
-        Err(Error::PositionNotFound)
-    );
+    assert_eq!(try_liquidate(&m, &99), Err(Error::PositionNotFound));
     assert_eq!(try_liquidate(&m, &closed), Err(Error::PositionNotOpen));
     assert_eq!(try_liquidate(&m, &id), Ok(()));
     assert_eq!(try_liquidate(&m, &id), Err(Error::PositionNotOpen));
@@ -1380,7 +1367,7 @@ fn execute_limit_opens_at_the_current_price() {
 
     let id = m.trading.execute_limit(&order_id);
 
-    assert_eq!(id, position_id(&env, 1));
+    assert_eq!(id, 1);
     let stored: Option<PositionRecord> = env.as_contract(&m.trading.address, || {
         env.storage().persistent().get(&Key::Position(id))
     });
@@ -1508,7 +1495,7 @@ fn execute_limit_publishes_position_opened_then_order_executed() {
         env.events().all().filter_by_contract(&m.trading.address),
         [
             PositionOpened {
-                position_id: id.clone(),
+                position_id: id,
                 trader: m.trader,
                 asset: symbol_short!("XLM"),
                 direction: Direction::Long,
@@ -1532,7 +1519,7 @@ fn execute_limit_publishes_position_opened_then_order_executed() {
 
 fn try_set(
     m: &Market<'_>,
-    id: &BytesN<32>,
+    id: &u64,
     take_profit: Option<i128>,
     stop_loss: Option<i128>,
 ) -> Result<(), Error> {
@@ -1542,10 +1529,10 @@ fn try_set(
     }
 }
 
-fn levels(env: &Env, m: &Market<'_>, id: &BytesN<32>) -> (Option<i128>, Option<i128>) {
+fn levels(env: &Env, m: &Market<'_>, id: &u64) -> (Option<i128>, Option<i128>) {
     let record: PositionRecord = env
         .as_contract(&m.trading.address, || {
-            env.storage().persistent().get(&Key::Position(id.clone()))
+            env.storage().persistent().get(&Key::Position(*id))
         })
         .unwrap();
     (record.take_profit, record.stop_loss)
@@ -1651,10 +1638,7 @@ fn set_tp_sl_refuses_an_unknown_or_ended_position() {
     let id = open(&m, Direction::Long);
     m.trading.close_position(&id, &None);
 
-    assert_eq!(
-        try_set(&m, &position_id(&env, 99), None, None),
-        Err(Error::PositionNotFound)
-    );
+    assert_eq!(try_set(&m, &99, None, None), Err(Error::PositionNotFound));
     assert_eq!(
         try_set(&m, &id, Some(4_400_000), None),
         Err(Error::PositionNotOpen)
@@ -1711,14 +1695,14 @@ fn set_tp_sl_publishes_event() {
 // Execution. The market starts at 0.40. A long takes profit at 0.44 and stops at 0.38,
 // a short takes profit at 0.36 and stops at 0.42.
 
-fn try_execute_tp_sl(m: &Market<'_>, id: &BytesN<32>) -> Result<(), Error> {
+fn try_execute_tp_sl(m: &Market<'_>, id: &u64) -> Result<(), Error> {
     match m.trading.try_execute_tp_sl(id) {
         Ok(_) => Ok(()),
         Err(error) => Err(error.unwrap()),
     }
 }
 
-fn open_with_levels(m: &Market<'_>, direction: Direction) -> BytesN<32> {
+fn open_with_levels(m: &Market<'_>, direction: Direction) -> u64 {
     let id = open(m, direction);
     let (take_profit, stop_loss) = match direction {
         Direction::Long => (4_400_000, 3_800_000),
@@ -1851,10 +1835,7 @@ fn execute_tp_sl_refuses_an_unknown_or_ended_position() {
     m.trading.close_position(&closed, &None);
     set_xlm(&m, 44_000_000_000_000);
 
-    assert_eq!(
-        try_execute_tp_sl(&m, &position_id(&env, 99)),
-        Err(Error::PositionNotFound)
-    );
+    assert_eq!(try_execute_tp_sl(&m, &99), Err(Error::PositionNotFound));
     assert_eq!(try_execute_tp_sl(&m, &closed), Err(Error::PositionNotOpen));
     assert_eq!(try_execute_tp_sl(&m, &id), Ok(()));
     assert_eq!(try_execute_tp_sl(&m, &id), Err(Error::PositionNotOpen));
@@ -1909,7 +1890,7 @@ fn opened_long(m: &Market<'_>) -> Position {
     }
 }
 
-fn try_get(m: &Market<'_>, id: &BytesN<32>) -> Result<Position, Error> {
+fn try_get(m: &Market<'_>, id: &u64) -> Result<Position, Error> {
     match m.trading.try_get_position(id) {
         Ok(position) => Ok(position.unwrap()),
         Err(error) => Err(error.unwrap()),
@@ -1966,10 +1947,7 @@ fn get_position_refuses_an_unknown_id() {
     let env = Env::default();
     let m = market(&env);
 
-    assert_eq!(
-        try_get(&m, &position_id(&env, 1)),
-        Err(Error::PositionNotFound)
-    );
+    assert_eq!(try_get(&m, &1), Err(Error::PositionNotFound));
 }
 
 #[test]
@@ -1997,7 +1975,7 @@ fn check_funds(env: &Env, m: &Market<'_>, positions: u64, orders: u64, context: 
     env.as_contract(&m.trading.address, || {
         let storage = env.storage().persistent();
         for n in 1..=positions {
-            let record: PositionRecord = storage.get(&Key::Position(position_id(env, n))).unwrap();
+            let record: PositionRecord = storage.get(&Key::Position(n)).unwrap();
             if record.position.status == PositionStatus::Opened {
                 held += record.collateral;
                 open_notional += notional(record.collateral, record.leverage);
@@ -2051,7 +2029,7 @@ fn random_calls_keep_the_funds_consistent() {
             let collateral = (10 + random(&mut state, 91) as i128) * UNIT;
             let leverage = 1 + random(&mut state, 20) as u32;
             // One of the newest ids; older ones are mostly ended already.
-            let position = position_id(&env, positions.saturating_sub(random(&mut state, 8)));
+            let position = positions.saturating_sub(random(&mut state, 8));
             let order = orders.saturating_sub(random(&mut state, 8));
             let call = random(&mut state, CALLS as u64) as usize;
 
@@ -2378,4 +2356,30 @@ fn stored_data_survives_an_upgrade() {
     m.trading.close_position(&id, &None);
     // 1_000 - 101 (position) - 101 (order) + 101 (refund) + 99 (close at the entry price)
     assert_eq!(m.token.balance(&m.trader), 998 * UNIT);
+}
+
+// Positions opened before the u64 ids sit under the old 32-byte key; `migrate_position` moves them.
+#[test]
+fn migrate_position_moves_an_old_record_to_the_u64_key() {
+    let env = Env::default();
+    let m = market(&env);
+    let id = open(&m, Direction::Long);
+    let before = m.trading.get_position(&id);
+    let mut bytes = [0; 32];
+    bytes[24..].copy_from_slice(&id.to_be_bytes());
+    let old = LegacyKey::Position(BytesN::from_array(&env, &bytes));
+    env.as_contract(&m.trading.address, || {
+        let storage = env.storage().persistent();
+        let record: PositionRecord = storage.get(&Key::Position(id)).unwrap();
+        storage.set(&old, &record);
+        storage.remove(&Key::Position(id));
+    });
+    assert!(m.trading.try_get_position(&id).is_err());
+
+    m.trading.migrate_position(&id);
+
+    assert_eq!(m.trading.get_position(&id), before);
+    assert!(!env.as_contract(&m.trading.address, || env.storage().persistent().has(&old)));
+    assert!(m.trading.try_migrate_position(&id).is_err());
+    m.trading.close_position(&id, &None);
 }

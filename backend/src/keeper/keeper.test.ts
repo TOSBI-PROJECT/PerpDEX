@@ -8,9 +8,11 @@ const url = process.env.DATABASE_URL ?? 'postgres://perpdex:perpdex@localhost:54
 const pool = new pg.Pool({ connectionString: url, options: '-c search_path=test_keeper' });
 
 beforeAll(async () => {
-  const sql = readFileSync(new URL('../../../database/migrations/0001_init.sql', import.meta.url), 'utf8');
+  const sql = ['0001_init', '0002_position_id_bigint']
+    .map((name) => readFileSync(new URL(`../../../database/migrations/${name}.sql`, import.meta.url), 'utf8').split('-- Down Migration')[0])
+    .join('\n');
   await pool.query('DROP SCHEMA IF EXISTS test_keeper CASCADE; CREATE SCHEMA test_keeper');
-  await pool.query(sql.split('-- Down Migration')[0]!);
+  await pool.query(sql);
 });
 beforeEach(() => pool.query('TRUNCATE orders, positions, keeper_attempts, keeper_heartbeat'));
 afterAll(() => pool.end());
@@ -20,7 +22,7 @@ afterAll(() => pool.end());
 type Asset = 'XLM' | 'BTC' | 'ETH';
 type Direction = 'long' | 'short';
 
-const id = (n: number) => n.toString(16).padStart(64, '0');
+const id = (n: number) => String(n);
 
 const ENTRY = 4_400_000n; // 0.44
 // collateral 100, leverage 5: a 90% loss is an 18% move against the position

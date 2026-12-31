@@ -74,7 +74,7 @@ export class ApiController {
         return orUnavailable(this.api.listPositions({
             trader: checkTrader(trader),
             status: checkParam(status, /^(opened|closed|liquidated)$/, 'status'),
-            cursor: checkParam(cursor, /^[0-9a-f]{64}$/, 'cursor'),
+            cursor: checkParam(cursor, /^\d{1,18}$/, 'cursor'),
         }), DB_DOWN);
     }
 
@@ -89,7 +89,8 @@ export class ApiController {
 
     @Get('positions/:id')
     async position(@Param('id') id: string) {
-        const position = await orUnavailable(this.api.getPosition(id), DB_DOWN);
+        // anything that is not a number would make the database refuse the query
+        const position = /^\d{1,18}$/.test(id) ? await orUnavailable(this.api.getPosition(id), DB_DOWN) : undefined;
         if (!position) throw new NotFoundException({error: `position not found`});
         return position;
     }

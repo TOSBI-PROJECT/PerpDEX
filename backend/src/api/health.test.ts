@@ -23,9 +23,11 @@ async function start(db: pg.Pool) {
 }
 
 beforeAll(async () => {
-  const sql = readFileSync(new URL('../../../database/migrations/0001_init.sql', import.meta.url), 'utf8');
+  const sql = ['0001_init', '0002_position_id_bigint']
+    .map((name) => readFileSync(new URL(`../../../database/migrations/${name}.sql`, import.meta.url), 'utf8').split('-- Down Migration')[0])
+    .join('\n');
   await pool.query('DROP SCHEMA IF EXISTS test_health CASCADE; CREATE SCHEMA test_health');
-  await pool.query(sql.split('-- Down Migration')[0]!);
+  await pool.query(sql);
   base = await start(pool);
   deadBase = await start(deadPool);
 });
@@ -117,7 +119,7 @@ describe('read routes when the database is down', () => {
 
   it.each([
     `/positions?trader=${trader}`,
-    `/positions/${'1'.padStart(64, '0')}`,
+    `/positions/1`,
     `/orders?trader=${trader}`,
     `/pnl?trader=${trader}`,
   ])('answers 503 for %s', async (path) => {
