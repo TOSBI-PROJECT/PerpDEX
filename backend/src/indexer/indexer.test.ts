@@ -281,6 +281,15 @@ describe('positions', () => {
     ]);
   });
 
+  it('reads the 32-byte ids published before position ids became u64', async () => {
+    const legacy = Buffer.alloc(32);
+    legacy.writeBigUInt64BE(BigInt(POSITION), 24);
+    await run(fakeRpc([{ events: [opened({ position_id: xdr.ScVal.scvBytes(legacy) })] }]));
+
+    expect(await rows('positions')).toMatchObject([{ id: POSITION }]);
+    expect(await rows('chain_events')).toMatchObject([{ data: { position_id: legacy.toString('hex') } }]);
+  });
+
   it('sets and clears TP/SL', async () => {
     await run(fakeRpc([{ events: [opened(), tpSl(5_000_000n, 4_000_000n)] }]));
     expect(await rows('positions')).toMatchObject([{ take_profit: '5000000', stop_loss: '4000000' }]);

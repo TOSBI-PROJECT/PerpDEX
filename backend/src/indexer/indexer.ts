@@ -103,6 +103,8 @@ export async function runIndexer(server: Source, db: pg.Pool, config: Config) {
                 );
                 if (data_event.rowCount === 1) {
                     const data = JSON.parse(json);
+                    // Events from before the u64 ids carry 32 bytes (64 hex characters). chain_events keeps them as published.
+                    if (data.position_id?.length === 64) data.position_id = BigInt(`0x${data.position_id}`).toString();
                     await insert(client, name, data, event.ledgerClosedAt);
                     if (data.position_id) await client.query(
                         `SELECT pg_notify($1, $2)`,
