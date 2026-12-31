@@ -23,7 +23,7 @@ async function start(db: pg.Pool) {
 }
 
 beforeAll(async () => {
-  const sql = ['0001_init', '0002_position_id_bigint']
+  const sql = ['0001_init']
     .map((name) => readFileSync(new URL(`../../../database/migrations/${name}.sql`, import.meta.url), 'utf8').split('-- Down Migration')[0])
     .join('\n');
   await pool.query('DROP SCHEMA IF EXISTS test_health CASCADE; CREATE SCHEMA test_health');

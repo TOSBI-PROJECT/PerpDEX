@@ -28,9 +28,7 @@ export function Chart({ asset, ticker }: { asset: Asset; ticker?: Ticker }) {
       </div>
       <div className="charthead">
         <h2>{ticker ? usd(ticker.price, asset === 'XLM' ? 5 : 2) : '—'}</h2>
-        {ticker && <span className={Number(ticker.change) < 0 ? 'red' : 'green'}>{Number(ticker.change) > 0 ? '+' : ''}{Number(ticker.change).toFixed(2)}%</span>}
-        <span className="spacer" />
-        <span className="sub">TradingView · Binance data</span>
+        {ticker && <span className={Number(ticker.change) < 0 ? 'red' : 'green'}>{Number(ticker.change) > 0 ? '+' : ''}{Number(ticker.change).toFixed(2).replace(/\.00$/, '')}%</span>}
       </div>
       <div className="candles"><iframe key={src} title="TradingView price chart" src={src} /></div>
     </section>

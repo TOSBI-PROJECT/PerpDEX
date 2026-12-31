@@ -2,6 +2,7 @@ import { StrKey } from '@stellar/stellar-sdk';
 import type { Server } from 'node:http';
 import pg from 'pg';
 import WebSocket, { WebSocketServer } from 'ws';
+import { POSITION_COLUMNS } from './api.service.js';
 
 export async function startEvents(server: Server, db: pg.Pool, listenConfig: pg.ClientConfig) {
     const wss = new WebSocketServer({server, path: '/ws'});
@@ -27,7 +28,9 @@ export async function startEvents(server: Server, db: pg.Pool, listenConfig: pg.
     });
 
     async function send(channel: string, id: string) {
-        const {rows} = await db.query(`SELECT * FROM ${channel} WHERE id = $1`, [id]);
+        // the same columns as REST, or an update would wipe the ones only REST has
+        const columns = channel === 'positions' ? POSITION_COLUMNS : '*';
+        const {rows} = await db.query(`SELECT ${columns} FROM ${channel} WHERE id = $1`, [id]);
         const data = rows[0];
         if (!data) return;
         const message = JSON.stringify({type: channel === 'positions' ? 'position' : 'order', data});

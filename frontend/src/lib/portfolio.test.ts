@@ -7,7 +7,7 @@ const NOW = Date.parse('2026-12-31T00:00:00Z');
 const closed = (payout: string, daysAgo: number): Position => ({
   id: `${payout}-${daysAgo}`, trader: 'G', asset: 'XLM', direction: 'long', collateral: '1000000000', leverage: 5,
   notional: '5000000000', entry_price: '1000000', status: 'closed', close_reason: 'manual', close_price: '1000000', payout,
-  take_profit: null, stop_loss: null, opened_at: '', closed_at: new Date(NOW - daysAgo * 86_400_000).toISOString(),
+  take_profit: null, stop_loss: null, close_tx_hash: null, opened_at: '', closed_at: new Date(NOW - daysAgo * 86_400_000).toISOString(),
 });
 
 describe('summarize', () => {

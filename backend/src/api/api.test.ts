@@ -16,7 +16,7 @@ let app: INestApplication;
 let base: string;
 
 beforeAll(async () => {
-  const sql = ['0001_init', '0002_position_id_bigint']
+  const sql = ['0001_init']
     .map((name) => readFileSync(new URL(`../../../database/migrations/${name}.sql`, import.meta.url), 'utf8').split('-- Down Migration')[0])
     .join('\n');
   await pool.query('DROP SCHEMA IF EXISTS test_http CASCADE; CREATE SCHEMA test_http');
@@ -79,6 +79,34 @@ describe('GET /positions', () => {
 
     expect(status).toBe(200);
     expect(body).toMatchObject({ id: positionId, trader, collateral: '1000000000' });
+  });
+
+  it('answers the transaction that closed the position, or null', async () => {
+    const read = async () => [
+      (await get(`/positions/${positionId}`)).body.close_tx_hash,
+      (await get(`/positions?trader=${trader}`)).body.items[0].close_tx_hash,
+    ];
+    const event = (name: string, hash: string) => pool.query(
+      `INSERT INTO chain_events (event_id, contract_id, name, ledger, tx_hash, data, closed_at)
+       VALUES ($1, 'C', $2, 1, $3, $4, now())`,
+      [name, name, hash, JSON.stringify({ position_id: positionId })],
+    );
+
+    await event('position_opened', 'open-hash');
+    expect(await read()).toEqual([null, null]);
+    await event('position_closed', 'close-hash');
+    expect(await read()).toEqual(['close-hash', 'close-hash']);
+  });
+
+  it('finds the close event of the old contract, which wrote the id as 64 hex characters', async () => {
+    await pool.query('DELETE FROM chain_events');
+    await pool.query(
+      `INSERT INTO chain_events (event_id, contract_id, name, ledger, tx_hash, data, closed_at)
+       VALUES ('old', 'C', 'position_closed', 1, 'old-hash', $1, now())`,
+      [JSON.stringify({ position_id: BigInt(positionId).toString(16).padStart(64, '0') })],
+    );
+
+    expect((await get(`/positions/${positionId}`)).body.close_tx_hash).toBe('old-hash');
   });
 
   it('answers 404 for an unknown id', async () => {

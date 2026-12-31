@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import type { Market } from '../lib/api';
-import { acceptablePrice, checkTpSl, liquidationPrice, MIN_COLLATERAL, openFee, toUnits, type Direction, usd, usdShort } from '../lib/money';
+import { acceptablePrice, checkTpSl, liquidationPrice, MIN_COLLATERAL, openFee, toUnits, type Direction, usd } from '../lib/money';
 
 export type Order = {
   type: 'market' | 'limit';
@@ -76,16 +76,16 @@ export function TradeTicket({ market, live, balance, connected, busy, onOpen }: 
   return (
     <section className="panel trade">
       <div className="kv"><h2>Place Order</h2><span className="tag" title="Each position risks only its own collateral.">Isolated</span></div>
-      <div className="segments">
+      <div className="segments sides">
+        <button className={`seg ${direction === 'long' ? 'long' : ''}`} aria-pressed={direction === 'long'} onClick={() => setDirection('long')}>Long</button>
+        <button className={`seg ${direction === 'short' ? 'short' : ''}`} aria-pressed={direction === 'short'} onClick={() => setDirection('short')}>Short</button>
+      </div>
+      <div className="segments types">
         {(['market', 'limit'] as const).map((name) => (
           <button key={name} className={`seg ${type === name ? 'active-sub' : ''}`} aria-pressed={type === name} onClick={() => setType(name)}>
             {name === 'market' ? 'Market' : 'Limit'}
           </button>
         ))}
-      </div>
-      <div className="segments">
-        <button className={`seg ${direction === 'long' ? 'long' : ''}`} aria-pressed={direction === 'long'} onClick={() => setDirection('long')}>Long</button>
-        <button className={`seg ${direction === 'short' ? 'short' : ''}`} aria-pressed={direction === 'short'} onClick={() => setDirection('short')}>Short</button>
       </div>
       <div className="kv muted"><span>Available collateral</span><span>{balance === null ? '—' : usd(balance)} USDC</span></div>
       {type === 'limit' && (
@@ -114,7 +114,7 @@ export function TradeTicket({ market, live, balance, connected, busy, onOpen }: 
       )}
       <div className="summary">
         <h3>Order summary</h3>
-        <div className="kv"><span className="muted">Position size</span><span>{usdShort(notional)} USDC</span></div>
+        <div className="kv"><span className="muted">Position size</span><span>{usd(notional)} USDC</span></div>
         <div className="kv"><span className="muted">Pool capacity</span><span>{room === null ? '—' : usd(room > 0n ? room : 0n)} USDC</span></div>
         <div className="kv"><span className="muted">Entry price</span><span>{shownEntry === null ? '—' : usd(shownEntry, decimals)}</span></div>
         <div className="kv"><span className="muted">Liq. price</span><span className="liq">{shownEntry === null ? '—' : usd(liquidationPrice(shownEntry, leverage, direction), decimals)}</span></div>

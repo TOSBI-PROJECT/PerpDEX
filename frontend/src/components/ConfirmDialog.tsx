@@ -1,7 +1,7 @@
 'use client';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 
-export type CloseQuote = { rows: [name: string, value: string, tone?: 'green' | 'red'][] };
+export type CloseQuote = { rows: [name: string, value: ReactNode, tone?: 'green' | 'red'][] };
 
 type Props = { quote: CloseQuote; onConfirm: () => void; onCancel: () => void };
 

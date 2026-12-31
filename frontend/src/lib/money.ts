@@ -13,19 +13,17 @@ export function format(value: bigint | string, decimals = 2): string {
   const units = BigInt(value);
   const abs = units < 0n ? -units : units;
   const fraction = String(abs % UNIT).padStart(7, '0').slice(0, decimals);
-  return `${units < 0n ? '-' : ''}${(abs / UNIT).toLocaleString('en-US')}${decimals ? `.${fraction}` : ''}`;
+  // a fraction of only zeros is left out: 1,500 rather than 1,500.00
+  return `${units < 0n ? '-' : ''}${(abs / UNIT).toLocaleString('en-US')}${/[1-9]/.test(fraction) ? `.${fraction}` : ''}`;
 }
 
 // Money and prices as shown: -$1,234.50
 export const usd = (value: bigint | string, decimals = 2) => format(value, decimals).replace(/^(-?)/, '$1$$');
 
-// For round amounts such as sizes: $1,500 instead of $1,500.00
-export const usdShort = (value: bigint | string, decimals = 2) => usd(value, decimals).replace(/\.0+$/, '');
-
 // PnL as a share of the collateral: +5.00%
 export function percentOf(value: bigint, collateral: bigint): string {
   const percent = Number((value * 10_000n) / collateral) / 100;
-  return `${percent > 0 ? '+' : ''}${percent.toFixed(2)}%`;
+  return `${percent > 0 ? '+' : ''}${percent.toFixed(2).replace(/\.00$/, '')}%`;
 }
 
 // 0.1% of notional, rounded up.

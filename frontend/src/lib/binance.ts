@@ -6,7 +6,7 @@ import { ASSETS, type Asset } from './config';
 export const STREAM = 'wss://data-stream.binance.vision';
 export const symbol = (asset: Asset) => `${asset}USDT`;
 
-export type Ticker = { price: bigint; change: string; volume: number };
+export type Ticker = { price: bigint; change: string; volume: number; high: bigint; low: bigint };
 export type Tickers = Partial<Record<Asset, Ticker>>;
 
 export function useTickers(): Tickers {
@@ -22,7 +22,8 @@ export function useTickers(): Tickers {
         const { data } = JSON.parse(event.data);
         const asset = ASSETS.find((a) => symbol(a) === data.s);
         if (!asset) return;
-        const ticker = { price: BigInt(Math.round(Number(data.c) * 1e7)), change: data.P, volume: Number(data.q) };
+        const units = (text: string) => BigInt(Math.round(Number(text) * 1e7));
+        const ticker = { price: units(data.c), change: data.P, volume: Number(data.q), high: units(data.h), low: units(data.l) };
         setTickers((all) => ({ ...all, [asset]: ticker }));
       };
       // a price that stopped moving must not look live

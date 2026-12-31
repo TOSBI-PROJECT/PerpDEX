@@ -47,7 +47,7 @@ test('each leverage label sits where the slider puts that value', async ({ page 
 test('the order summary follows the chart price', async ({ page }) => {
   let feed: { send: (data: string) => void } | undefined;
   await page.routeWebSocket(/@ticker/, (socket) => { feed = socket; });
-  const tick = (price: string) => feed!.send(JSON.stringify({ data: { s: 'XLMUSDT', c: price, P: '1', q: '1' } }));
+  const tick = (price: string) => feed!.send(JSON.stringify({ data: { s: 'XLMUSDT', c: price, P: '1', q: '1', h: price, l: price } }));
   const row = (name: string) => page.locator('.summary .kv', { hasText: name }).locator('span').last();
   await page.goto('/');
   await expect.poll(() => feed !== undefined).toBe(true);
@@ -65,7 +65,7 @@ test('the order summary follows the chart price', async ({ page }) => {
 
 test('typed prices do not follow the trader to another market', async ({ page }) => {
   await page.goto('/');
-  await expect(page.locator('.market > div', { hasText: 'Oracle price' }).locator('.value')).toContainText('$');
+  await expect(page.locator('.market .last')).toContainText('$');
   const limit = page.getByRole('textbox', { name: 'Limit price' });
   await page.getByRole('button', { name: 'Limit', exact: true }).click();
   await limit.fill('1548');

@@ -1,12 +1,13 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import type { Position } from '../lib/api';
-import { checkTpSl, format, toUnits, usdShort, estimatePnl, percentOf } from '../lib/money';
+import { side } from './tables';
+import { checkTpSl, format, toUnits, usd, estimatePnl, percentOf } from '../lib/money';
 
 type Props = { position: Position; price?: bigint; onSave: (tp: bigint | null, sl: bigint | null) => void; onCancel: () => void };
 
 // The contract stores exactly what is sent, so both fields start filled; an empty one clears it.
-const initial = (value: string | null) => (value === null ? '' : format(value, 7).replace(/,/g, ''));
+const initial = (value: string | null) => (value === null ? '' : format(value, 7).replace(/,/g, '').replace(/(\.\d*?)0+$/, '$1'));
 
 export function TpSlDialog({ position, price, onSave, onCancel }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -22,10 +23,10 @@ export function TpSlDialog({ position, price, onSave, onCancel }: Props) {
 
   const decimals = position.asset === 'XLM' ? 5 : 2;
   const details = [
-    ['Position', `${position.asset} ${position.direction === 'long' ? 'Long' : 'Short'} ${position.leverage}×`],
-    ['Size', `${usdShort(position.notional)} USDC`],
-    ['Entry price', usdShort(position.entry_price, decimals)],
-    ['Current price', price === undefined ? '—' : usdShort(price, decimals)],
+    ['Position', side(position)],
+    ['Size', `${usd(position.notional)} USDC`],
+    ['Entry price', usd(position.entry_price, decimals)],
+    ['Current price', price === undefined ? '—' : usd(price, decimals)],
   ];
 
   // what the position would make or lose if the price got there, before fees
@@ -35,7 +36,7 @@ export function TpSlDialog({ position, price, onSave, onCancel }: Props) {
     return (
       <div className="kv sub">
         <span>{label}</span>
-        <strong className={value < 0n ? 'red' : 'green'}>{value > 0n ? '+' : ''}{usdShort(value)} ({percentOf(value, BigInt(position.collateral)).replace('.00%', '%')})</strong>
+        <strong className={value < 0n ? 'red' : 'green'}>{value > 0n ? '+' : ''}{usd(value)} ({percentOf(value, BigInt(position.collateral))})</strong>
       </div>
     );
   };
@@ -46,10 +47,10 @@ export function TpSlDialog({ position, price, onSave, onCancel }: Props) {
         <h3>Set TP / SL</h3>
         <button aria-label="Dismiss" onClick={onCancel}>✕</button>
       </div>
-      {details.map(([name, value]) => <div key={name} className="kv"><span className="muted">{name}</span><strong>{value}</strong></div>)}
-      <label className="field"><span className="muted">Take profit</span><span className="amount"><input inputMode="decimal" value={tp} onChange={(e) => setTp(e.target.value)} /> USD</span></label>
+      {details.map(([name, value]) => <div key={name as string} className="kv"><span className="muted">{name}</span><strong>{value}</strong></div>)}
+      <label className="field"><span className="muted">Take profit</span><span className="amount"><input inputMode="decimal" value={tp} onChange={(e) => setTp(e.target.value)} /> USDC</span></label>
       {estimate('Est. profit at TP', takeProfit)}
-      <label className="field"><span className="muted">Stop loss</span><span className="amount"><input inputMode="decimal" value={sl} onChange={(e) => setSl(e.target.value)} /> USD</span></label>
+      <label className="field"><span className="muted">Stop loss</span><span className="amount"><input inputMode="decimal" value={sl} onChange={(e) => setSl(e.target.value)} /> USDC</span></label>
       {estimate('Est. loss at SL', stopLoss)}
       <div className="warning" role="alert">{problem}</div>
       <div className="segments">

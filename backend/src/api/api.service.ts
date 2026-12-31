@@ -3,6 +3,12 @@ import pg from 'pg';
 
 const PAGE_SIZE = 50;
 
+// shortcut: scans chain_events for every row, add an index on (data->>'position_id') when it gets slow
+export const POSITION_COLUMNS = `positions.*, (SELECT tx_hash FROM chain_events
+    WHERE name = 'position_closed'
+      -- events from before ids became u64 hold them as 64 hex characters
+      AND data->>'position_id' IN (positions.id::text, lpad(to_hex(positions.id), 64, '0'))) AS close_tx_hash`;
+
 type ListParams = {trader: string; status?: string; cursor?: string};
 
 export type Asset = 'BTC' | 'ETH' | 'XLM';
@@ -81,7 +87,7 @@ export class ApiService {
 
     async listPositions({trader, status, cursor}: ListParams) {
         const {rows} = await this.db.query(
-            `SELECT * FROM positions
+            `SELECT ${POSITION_COLUMNS} FROM positions
             WHERE trader = $1
             AND ($2::text IS NULL OR status = $2)
             AND ($3::bigint IS NULL OR (opened_at, id) < (SELECT opened_at, id FROM positions WHERE id = $3))
@@ -129,7 +135,7 @@ export class ApiService {
     }
 
     async getPosition(id: string) {
-        const {rows} = await this.db.query(`SELECT * FROM positions WHERE id = $1`, [id]);
+        const {rows} = await this.db.query(`SELECT ${POSITION_COLUMNS} FROM positions WHERE id = $1`, [id]);
         return rows[0];
     }
 

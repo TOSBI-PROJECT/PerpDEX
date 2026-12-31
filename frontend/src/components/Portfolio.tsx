@@ -4,7 +4,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import type { PendingOrder, Pnl, Position } from '../lib/api';
 import type { Tickers } from '../lib/binance';
 import { ASSETS } from '../lib/config';
-import { estimatePnl, openFee, percentOf, usd, usdShort } from '../lib/money';
+import { estimatePnl, openFee, percentOf, usd } from '../lib/money';
 import { summarize, type Point } from '../lib/portfolio';
 
 const PERIODS = [['d7', '7d', 7], ['d30', '30d', 30], ['d90', '90d', 90], ['d180', '180d', 180], ['d365', '1y', 365], ['all', 'All', null]] as const;
@@ -103,13 +103,13 @@ export function Portfolio({ balance, open, pending, closed, tickers, pnl, period
       </section>
       <section className="panel card">
         <div className="label">Margin in use</div>
-        <div className="num">{connected ? usdShort(margin) : '—'}</div>
+        <div className="num">{connected ? usd(margin) : '—'}</div>
         <div className="sub">{open.length} open {open.length === 1 ? 'position' : 'positions'}</div>
       </section>
 
       <section className="panel realized">
         <div className="head">
-          <h3>Realized PnL</h3>
+          <h3>PnL History</h3>
           <div className="segments">
             {PERIODS.map(([key, name]) => <button key={key} className={`seg ${period === key ? 'active-sub' : ''}`} aria-pressed={period === key} onClick={() => onPeriod(key)}>{name}</button>)}
           </div>
@@ -124,13 +124,13 @@ export function Portfolio({ balance, open, pending, closed, tickers, pnl, period
         {slices.length ? slices.map((s) => (
           <div key={s.name} className="kv">
             <span className="muted"><i className="dot" style={{ background: s.color }} />{s.name}</span>
-            <strong>{usdShort(s.value)} · {Number((s.value * 100n) / total)}%</strong>
+            <strong>{usd(s.value)} · {Number((s.value * 100n) / total)}%</strong>
           </div>
         )) : <div className="sub">Nothing to show yet.</div>}
         <h3 className="stats">Trading stats</h3>
         {row('Closed trades', String(stats.trades))}
         {row('Win rate', stats.winRate === null ? '—' : `${stats.winRate}%`)}
-        {row('Volume', usdShort(stats.volume))}
+        {row('Volume', usd(stats.volume))}
         {row('Best trade', stats.best === null ? '—' : signed(stats.best), stats.best === null ? undefined : tone(stats.best))}
         {row('Worst trade', stats.worst === null ? '—' : signed(stats.worst), stats.worst === null ? undefined : tone(stats.worst))}
       </section>

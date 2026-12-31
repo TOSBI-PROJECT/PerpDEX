@@ -21,6 +21,7 @@ export type Position = {
   stop_loss: string | null;
   opened_at: string;
   closed_at: string | null;
+  close_tx_hash: string | null;
 };
 export type PendingOrder = {
   id: string;
@@ -34,8 +35,8 @@ export type PendingOrder = {
 };
 export type Page<T = Position> = { items: T[]; next_cursor: string | null };
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(API_URL + path, init);
+async function request<T>(path: string, init?: RequestInit, base = API_URL): Promise<T> {
+  const res = await fetch(base + path, init);
   const body = await res.json();
   if (!res.ok) throw new Error(body.error ?? `api answered ${res.status}`);
   return body as T;
@@ -55,3 +56,30 @@ export const faucet = (address: string) =>
     body: JSON.stringify({ address }),
   });
 export const eventsUrl = (trader: string) => `${API_URL.replace(/^http/, 'ws')}/ws?trader=${trader}`;
+
+// tosbi's pricer, reached through the rewrite in next.config.ts. Amounts in `quote` have 7 decimals.
+export type Quote = {
+  quote: { premium: string; fee: string; max_payout: string; p_start: string; p_end: string; expires_at: string };
+  tx?: string; // unsigned buy_protection, absent when the contract would refuse it
+  rejected?: { name: string };
+};
+// tosbi's vault, which pays the protections
+export type ProtectionVault = {
+  state: { capital: string; reserved: string; locked: string };
+  exposure: Record<string, { long: string; short: string }>; // reserved payouts
+};
+export const getProtectionVault = () => request<ProtectionVault>('/api/state', undefined, '/tosbi');
+
+// TOSBI's keeper logs each settlement it sends, keyed by protection id
+// shortcut: the last 500 calls only, ask TOSBI per protection once there are more
+export const getSettleTxs = async () => {
+  const calls = await request<{ protection_id: number; outcome: string; tx_hash: string | null }[]>('/api/keeper/calls?limit=500', undefined, '/tosbi');
+  return Object.fromEntries(calls.filter((c) => c.outcome === 'settled' && c.tx_hash).map((c) => [String(c.protection_id), c.tx_hash!]));
+};
+
+export const getQuote = (body: { trader: string; positionId: string; amount: string; duration: number; rangeBps: number }) =>
+  request<Quote>('/api/quote', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  }, '/tosbi');

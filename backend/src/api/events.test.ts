@@ -15,7 +15,7 @@ const listenConfig = { connectionString: url, application_name: 'test-listen' };
 const id = (n: number) => String(n);
 
 beforeAll(async () => {
-  const sql = ['0001_init', '0002_position_id_bigint']
+  const sql = ['0001_init']
     .map((name) => readFileSync(new URL(`../../../database/migrations/${name}.sql`, import.meta.url), 'utf8').split('-- Down Migration')[0])
     .join('\n');
   await pool.query('DROP SCHEMA IF EXISTS test_events CASCADE; CREATE SCHEMA test_events');
@@ -93,6 +93,21 @@ describe('startEvents', () => {
       type: 'position',
       data: { id: id(1), status: 'opened', collateral: '1000000000' },
     });
+  });
+
+  it('sends the closing transaction with the position, like REST', async () => {
+    const mine = connect(`/ws?trader=${TRADER}`);
+    await mine.opened;
+    await position(3, TRADER);
+    await pool.query(
+      `INSERT INTO chain_events (event_id, contract_id, name, ledger, tx_hash, data, closed_at)
+       VALUES ('c3', 'C', 'position_closed', 1, 'close-hash', '{"position_id":"3"}', now())`,
+    );
+
+    await notify('positions', id(3));
+
+    await vi.waitFor(() => expect(mine.messages).toHaveLength(1));
+    expect(mine.messages[0].data.close_tx_hash).toBe('close-hash');
   });
 
   it('sends a changed order', async () => {

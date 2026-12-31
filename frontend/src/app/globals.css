@@ -3,19 +3,19 @@
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:13px/1.5 Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums}
 header{display:flex;align-items:center;gap:24px;padding:12px 18px;border-bottom:1px solid var(--border);min-height:60px}
- .logo{font-size:20px;font-weight:800;letter-spacing:-.7px}
-.logo b{color:var(--blue)}
+ .logo{display:flex;align-items:center;gap:7px;font-size:20px;font-weight:800;letter-spacing:-.7px}
+.logo svg{width:20px;height:20px;fill:var(--blue)}
 nav{display:flex;gap:24px;color:var(--muted);align-items:center}
 nav .active{color:var(--text);font-weight:650}
  .spacer{flex:1}
-.tag{border:1px solid var(--border);border-radius:5px;padding:4px 8px;color:var(--muted);white-space:nowrap}
+.tag{border:1px solid var(--border);border-radius:6px;padding:4px 8px;color:var(--muted);white-space:nowrap}
 .wallet{background:#1e40af;color:white;border-radius:6px;padding:8px 12px;font-weight:650;white-space:nowrap}
-.notice{padding:6px 16px;color:#cbd5e1;background:#141b2e;font-size:11px;letter-spacing:.05em}
+.notice{padding:6px 16px;color:#cbd5e1;background:#141b2e;font-size:12px;letter-spacing:.05em}
 .notice:empty{padding:0}
 .layout{padding:8px;display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:8px;align-items:stretch}
 .panel{background:var(--panel);border:1px solid var(--border);border-radius:6px;min-width:0;overflow:hidden}
 .market{grid-column:1;display:flex;gap:25px;align-items:center;flex-wrap:wrap;padding:12px 16px}
-.pair{font-weight:750;font-size:17px;white-space:nowrap}
+.pair{font-weight:750;font-size:14px;white-space:nowrap}
 .label,.muted{color:var(--muted);font-size:12px}
 .value{font-weight:650;font-size:14px}
 .green{color:var(--green)}
@@ -24,32 +24,32 @@ nav .active{color:var(--text);font-weight:650}
 .bar{display:flex;align-items:center;gap:16px;padding:10px 12px;border-bottom:1px solid var(--border);font-size:12px;color:var(--muted);flex-wrap:wrap}
 .bar strong{color:var(--text)}
 .charthead{padding:12px 14px 0;display:flex;gap:12px;align-items:center}
-.charthead h2{font-size:21px;margin:0}
+.charthead h2{font-size:24px;margin:0}
 .chart svg{display:block;width:100%;height:290px}
 .heading{padding:11px 12px;border-bottom:1px solid var(--border);font-weight:700;font-size:13px}
 .trade{grid-column:2;grid-row:1/3;padding:12px;display:flex;flex-direction:column;gap:11px}
-.trade h2{font-size:15px;margin:0}
+.trade h2{font-size:14px;margin:0}
 .segments{display:flex;gap:5px}
-.seg{flex:1;text-align:center;padding:8px 4px;border-radius:5px;border:1px solid var(--border);font-weight:650;color:var(--muted)}
+.seg{flex:1;text-align:center;padding:8px 4px;border-radius:6px;border:1px solid var(--border);font-weight:650;color:var(--muted)}
 .long{background:#22c55e;color:#020617;border-color:#22c55e}
 .active-sub{color:var(--text);background:#1a1e2f}
-.field{border:1px solid var(--border);border-radius:5px;padding:8px 10px;display:flex;justify-content:space-between;align-items:center}
-.field strong{font-size:15px}
+.field{border:1px solid var(--border);border-radius:6px;padding:8px 10px;display:flex;justify-content:space-between;align-items:center}
+.field strong{font-size:14px}
 .kv{display:flex;justify-content:space-between;gap:8px}
 .lever{height:4px;background:linear-gradient(to right,var(--blue) 0 24%,#334155 24%);position:relative;border-radius:4px;margin:3px 0}
 .lever:after{content:'';position:absolute;left:24%;width:10px;height:10px;border-radius:50%;background:var(--blue);top:-3px}
-.cta{background:var(--green);color:#020617;text-align:center;padding:11px 8px;border-radius:5px;font-weight:750;margin-top:auto}
+.cta{background:var(--green);color:#020617;text-align:center;padding:11px 8px;border-radius:6px;font-weight:750;margin-top:auto}
 .positions{grid-column:1/-1;grid-row:3}
 .tablewrap{overflow-x:auto}
-table{border-collapse:collapse;width:100%;white-space:nowrap;text-align:left;font-size:11px}
-th{color:var(--muted);font-weight:500}
+table{border-collapse:collapse;width:100%;white-space:nowrap;text-align:left;font-size:13px}
+th{color:var(--muted);font-weight:500;font-size:12px}
 th,td{padding:12px 10px;border-bottom:1px solid #253044}
 td.action{color:var(--blue)}
 .empty{padding:15px;color:var(--muted);font-size:12px}
 .hide-sm{display:inline}
-.small{font-size:11px}
-.warning{color:#fbbf24;font-size:11px}
-.sub{font-size:11px;color:var(--muted)}
+.small{font-size:12px}
+.warning{color:#fbbf24;font-size:12px}
+.sub{font-size:12px;color:var(--muted)}
 @media(max-width:1100px){.layout{grid-template-columns:minmax(0,1fr) 290px}
 .market{grid-column:1}
 .chart{grid-column:1}
@@ -67,7 +67,7 @@ nav{order:3;width:100%;gap:18px}
 .trade{order:3}
 .positions{order:4}
 .seg,.cta,.field{min-height:44px}
-.notice{font-size:10px}
+.notice{font-size:12px}
 .tablewrap{max-width:100%}
 }
 
@@ -85,7 +85,7 @@ nav button[aria-current]{color:var(--text);font-weight:650;box-shadow:inset 0 -2
 .seg.long{background:var(--green);border-color:var(--green);color:#020617}
 .seg.short{background:var(--red);border-color:var(--red);color:#020617}
 .seg.active-sub{background:var(--surface);color:var(--text)}
-.tf{min-width:34px;min-height:32px;border-radius:5px;color:var(--muted)}
+.tf{min-width:34px;min-height:32px;border-radius:6px;color:var(--muted)}
 .tf[aria-pressed=true]{background:var(--surface);color:var(--blue);font-weight:700}
 .link{color:var(--blue);min-height:32px;padding:0 8px}
 select.pair{background:var(--panel);border:0;min-height:32px}
@@ -104,24 +104,20 @@ button.cta{width:100%;text-transform:none}
 /* the chart sizes itself to this box, so the box must not size itself to the chart */
 .candles{flex:1;min-height:300px;position:relative}
 .candles iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
-.full{grid-column:1/-1;padding:14px}
-.meter{height:8px;background:#334155;border-radius:4px;overflow:hidden;margin:6px 0}
-.meter i{display:block;height:100%;background:var(--blue)}
-.big{font-size:24px;font-weight:700}
 dialog.panel{color:var(--text);margin:auto;width:min(360px,calc(100vw - 24px));padding:16px}
 dialog.panel[open]{display:flex;flex-direction:column;gap:10px}
 dialog::backdrop{background:rgb(2 6 23 / .7);backdrop-filter:blur(4px)}
 dialog.close-dialog{width:min(420px,calc(100vw - 24px));padding:20px;border-radius:10px}
 dialog.close-dialog[open]{gap:14px}
 .dialog-head{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border);padding-bottom:10px}
-.dialog-head h3{margin:0;font-size:16px}
+.dialog-head h3{margin:0;font-size:14px}
 .dialog-head button{color:var(--muted);min-width:36px;min-height:36px}
 /* the ticket spans two rows; give the extra height to the chart, not to the market bar */
 @media(min-width:701px){.trade-page{grid-template-rows:auto 1fr auto}}
 .summary{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--border);padding-top:11px}
-.summary h3{margin:0;font-size:12px;letter-spacing:1px;text-transform:uppercase;color:var(--muted)}
+.summary h3{margin:0;font-size:14px}
 .liq{color:#eab308}
-.portfolio{max-width:1150px;margin:0 auto;padding:8px;display:grid;gap:8px;grid-template-columns:2fr 1fr 1fr 1fr}
+.portfolio{max-width:1500px;margin:0 auto;padding:8px;display:grid;gap:8px;grid-template-columns:2fr 1fr 1fr 1fr}
 .portfolio h3{margin:0;font-size:14px}
 .portfolio .card{padding:16px}
 .portfolio .num{font-size:24px;font-weight:750;margin:8px 0 4px}
@@ -139,3 +135,49 @@ dialog.close-dialog[open]{gap:14px}
 .portfolio .positions{grid-column:1/-1;grid-row:auto;order:0}
 @media(max-width:900px){.portfolio{grid-template-columns:1fr 1fr}
 .portfolio .worth,.realized,.side{grid-column:1/-1}}
+
+/* flat areas split by hairlines, as on an exchange; dialogs keep their box */
+:root{--line:#1e293b}
+.layout .panel,.portfolio .panel{background:none;border:0;border-bottom:1px solid var(--line);border-radius:0}
+.layout,.portfolio{gap:0;padding:0}
+.layout .trade{border-left:1px solid var(--line)}
+th,td{border-bottom-color:var(--line)}
+.bar{border-bottom-color:var(--line)}
+.tf[aria-pressed=true]{background:none;color:var(--text);border-radius:0;box-shadow:inset 0 -2px 0 var(--blue)}
+.sides{gap:0}
+.sides .seg,.sides .seg.long,.sides .seg.short{background:none;border:0;border-bottom:2px solid var(--line);border-radius:0;color:var(--muted)}
+.sides .seg.long{color:var(--green);border-bottom-color:var(--green)}
+.sides .seg.short{color:var(--red);border-bottom-color:var(--red)}
+.types{gap:16px}
+.types .seg,.types .seg.active-sub{flex:none;background:none;border:0;padding:0}
+.portfolio .card{align-self:stretch;display:flex;flex-direction:column;justify-content:flex-end}
+.portfolio .realized{border-right:1px solid var(--line)}
+.ledger{max-width:1500px;margin:0 auto;padding:16px;display:flex;flex-direction:column;gap:32px}
+.ledger table{table-layout:fixed;font-size:13px;text-align:right;min-width:560px}
+.ledger th:first-child,.ledger td:first-child{text-align:left}
+@media(max-width:900px){.portfolio .realized{border-right:0}}
+@media(max-width:700px){.layout .trade{border-left:0}}
+
+/* one height for controls; period buttons and order types switch views, so they look like the other tabs */
+.seg{padding-block:6px}
+.field{min-height:36px;padding-block:4px}
+.tf,select.pair,.wallet{min-height:36px}
+.realized .seg,.realized .seg.active-sub,.types .seg.active-sub{background:none;border:0;border-radius:0}
+.realized .seg.active-sub,.types .seg.active-sub{box-shadow:inset 0 -2px 0 var(--blue)}
+@media(max-width:700px){.seg,.cta,.field,.tf{min-height:44px}}
+
+.side-cell strong{font-weight:400}
+.side-cell .lev{margin-left:6px;padding:2px 6px;border-radius:6px;font-size:12px}
+.side-cell .dir{font-size:12px;text-transform:uppercase}
+.side-cell.is-long .lev{background:rgb(34 197 94 / .15)}
+.side-cell.is-short .lev{background:rgb(239 68 68 / .15)}
+.side-cell.is-long .lev,.side-cell.is-long .dir{color:var(--green)}
+.side-cell.is-short .lev,.side-cell.is-short .dir{color:var(--red)}
+.brand{display:flex;align-items:center;gap:8px}
+.tag.testnet{font-size:12px;padding:1px 6px;color:var(--blue);border-color:var(--blue)}
+/* lowercase letters without tall strokes sit low in their line, so lift them to the middle of the star and badge */
+.logo span{position:relative;top:-1.5px}
+.market .last{font-size:24px;font-weight:700}
+dialog .side-cell{text-align:right}
+th{text-transform:uppercase}
+.label{text-transform:uppercase}
