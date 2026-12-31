@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react';
 import { ASSETS, type Asset } from './config';
 
 // Display only. Orders fill at the oracle price, never at these.
-export const REST = 'https://data-api.binance.vision/api/v3';
 export const STREAM = 'wss://data-stream.binance.vision';
 export const symbol = (asset: Asset) => `${asset}USDT`;
 

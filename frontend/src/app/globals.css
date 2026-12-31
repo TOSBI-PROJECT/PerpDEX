@@ -11,6 +11,7 @@ nav .active{color:var(--text);font-weight:650}
 .tag{border:1px solid var(--border);border-radius:5px;padding:4px 8px;color:var(--muted);white-space:nowrap}
 .wallet{background:#1e40af;color:white;border-radius:6px;padding:8px 12px;font-weight:650;white-space:nowrap}
 .notice{padding:6px 16px;color:#cbd5e1;background:#141b2e;font-size:11px;letter-spacing:.05em}
+.notice:empty{padding:0}
 .layout{padding:8px;display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:8px;align-items:stretch}
 .panel{background:var(--panel);border:1px solid var(--border);border-radius:6px;min-width:0;overflow:hidden}
 .market{grid-column:1;display:flex;gap:25px;align-items:center;flex-wrap:wrap;padding:12px 16px}
@@ -38,17 +39,13 @@ nav .active{color:var(--text);font-weight:650}
 .lever{height:4px;background:linear-gradient(to right,var(--blue) 0 24%,#334155 24%);position:relative;border-radius:4px;margin:3px 0}
 .lever:after{content:'';position:absolute;left:24%;width:10px;height:10px;border-radius:50%;background:var(--blue);top:-3px}
 .cta{background:var(--green);color:#020617;text-align:center;padding:11px 8px;border-radius:5px;font-weight:750;margin-top:auto}
-.positions{grid-column:1}
-.account{grid-column:2;padding:12px}
-.account h3{margin:0 0 10px;font-size:14px}
-.account .kv{padding:5px 0}
+.positions{grid-column:1/-1;grid-row:3}
 .tablewrap{overflow-x:auto}
 table{border-collapse:collapse;width:100%;white-space:nowrap;text-align:left;font-size:11px}
 th{color:var(--muted);font-weight:500}
 th,td{padding:12px 10px;border-bottom:1px solid #253044}
 td.action{color:var(--blue)}
 .empty{padding:15px;color:var(--muted);font-size:12px}
-.foot{padding:8px 15px;color:var(--muted);font-size:11px}
 .hide-sm{display:inline}
 .small{font-size:11px}
 .warning{color:#fbbf24;font-size:11px}
@@ -57,8 +54,7 @@ td.action{color:var(--blue)}
 .market{grid-column:1}
 .chart{grid-column:1}
 .trade{grid-column:2;grid-row:1/3}
-.positions{grid-column:1;grid-row:3}
-.account{grid-column:2;grid-row:3}
+.positions{grid-column:1/-1}
 .chart svg{height:300px}
 }
 @media(max-width:700px){header{flex-wrap:wrap;gap:10px;padding:10px 12px}
@@ -70,8 +66,6 @@ nav{order:3;width:100%;gap:18px}
 .chart svg{height:230px}
 .trade{order:3}
 .positions{order:4}
-.account{order:5}
-.foot{padding:10px}
 .seg,.cta,.field{min-height:44px}
 .notice{font-size:10px}
 .tablewrap{max-width:100%}
@@ -97,20 +91,51 @@ nav button[aria-current]{color:var(--text);font-weight:650;box-shadow:inset 0 -2
 select.pair{background:var(--panel);border:0;min-height:32px}
 .amount{display:flex;align-items:center;gap:6px;font-weight:650}
 .amount input{width:120px;text-align:right;background:transparent;border:0;font-size:16px}
-input[type=range]{width:100%;accent-color:var(--blue)}
+/* the whole field lights up instead of a ring around the number, so the keyboard focus stays visible */
+.amount input:focus-visible{outline:none}
+label.field:focus-within{border-color:var(--muted)}
+input[type=range]{width:100%;margin:0;accent-color:var(--blue)}
+.marks{position:relative;height:1.5em}
+.marks span{position:absolute;transform:translateX(-50%)}
 button.field{width:100%}
 button.cta{width:100%;text-transform:none}
 .cta.short{background:var(--red)}
 .chart{display:flex;flex-direction:column}
 /* the chart sizes itself to this box, so the box must not size itself to the chart */
 .candles{flex:1;min-height:300px;position:relative}
-.candles>div{position:absolute;inset:0}
+.candles iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
 .full{grid-column:1/-1;padding:14px}
 .meter{height:8px;background:#334155;border-radius:4px;overflow:hidden;margin:6px 0}
 .meter i{display:block;height:100%;background:var(--blue)}
 .big{font-size:24px;font-weight:700}
 dialog.panel{color:var(--text);margin:auto;width:min(360px,calc(100vw - 24px));padding:16px}
 dialog.panel[open]{display:flex;flex-direction:column;gap:10px}
-dialog::backdrop{background:rgb(2 6 23 / .7)}
+dialog::backdrop{background:rgb(2 6 23 / .7);backdrop-filter:blur(4px)}
+dialog.close-dialog{width:min(420px,calc(100vw - 24px));padding:20px;border-radius:10px}
+dialog.close-dialog[open]{gap:14px}
+.dialog-head{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border);padding-bottom:10px}
+.dialog-head h3{margin:0;font-size:16px}
+.dialog-head button{color:var(--muted);min-width:36px;min-height:36px}
 /* the ticket spans two rows; give the extra height to the chart, not to the market bar */
 @media(min-width:701px){.trade-page{grid-template-rows:auto 1fr auto}}
+.summary{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--border);padding-top:11px}
+.summary h3{margin:0;font-size:12px;letter-spacing:1px;text-transform:uppercase;color:var(--muted)}
+.liq{color:#eab308}
+.portfolio{max-width:1150px;margin:0 auto;padding:8px;display:grid;gap:8px;grid-template-columns:2fr 1fr 1fr 1fr}
+.portfolio h3{margin:0;font-size:14px}
+.portfolio .card{padding:16px}
+.portfolio .num{font-size:24px;font-weight:750;margin:8px 0 4px}
+.portfolio .worth .num{font-size:32px}
+.realized{grid-column:span 3;padding:16px;display:flex;flex-direction:column}
+.realized .head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.realized .seg{flex:none;min-width:44px}
+.pnlchart{flex:1;min-height:220px;position:relative}
+.pnlchart>div:first-child{position:absolute;inset:0}
+.pnlchart .empty{position:relative}
+.side{padding:16px;display:flex;flex-direction:column;gap:11px}
+.side .stats{border-top:1px solid var(--border);padding-top:14px;margin-top:4px}
+.alloc{display:flex;gap:2px;height:8px;border-radius:4px;overflow:hidden;background:var(--surface)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+.portfolio .positions{grid-column:1/-1;grid-row:auto;order:0}
+@media(max-width:900px){.portfolio{grid-template-columns:1fr 1fr}
+.portfolio .worth,.realized,.side{grid-column:1/-1}}

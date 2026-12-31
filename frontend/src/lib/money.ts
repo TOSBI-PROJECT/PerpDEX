@@ -16,6 +16,18 @@ export function format(value: bigint | string, decimals = 2): string {
   return `${units < 0n ? '-' : ''}${(abs / UNIT).toLocaleString('en-US')}${decimals ? `.${fraction}` : ''}`;
 }
 
+// Money and prices as shown: -$1,234.50
+export const usd = (value: bigint | string, decimals = 2) => format(value, decimals).replace(/^(-?)/, '$1$$');
+
+// For round amounts such as sizes: $1,500 instead of $1,500.00
+export const usdShort = (value: bigint | string, decimals = 2) => usd(value, decimals).replace(/\.0+$/, '');
+
+// PnL as a share of the collateral: +5.00%
+export function percentOf(value: bigint, collateral: bigint): string {
+  const percent = Number((value * 10_000n) / collateral) / 100;
+  return `${percent > 0 ? '+' : ''}${percent.toFixed(2)}%`;
+}
+
 // 0.1% of notional, rounded up.
 export const openFee = (notional: bigint) => (notional + 999n) / 1000n;
 
@@ -47,7 +59,7 @@ export function liquidationPrice(entry: bigint, leverage: number, direction: Dir
 
 // The `Error` enum of the trading contract.
 const CONTRACT_ERRORS: Record<number, string> = {
-  1: 'Collateral is below 10 tUSDC.',
+  1: 'Collateral is below $10 USDC.',
   2: 'Invalid amount.',
   3: 'Leverage must be 1 to 20.',
   4: 'Unknown market.',

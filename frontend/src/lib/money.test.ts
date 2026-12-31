@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { acceptablePrice, checkTpSl, closeEstimate, contractError, estimatePnl, format, liquidationPrice, openFee, toUnits } from './money';
+import { acceptablePrice, checkTpSl, closeEstimate, contractError, estimatePnl, format, percentOf, usd, usdShort, liquidationPrice, openFee, toUnits } from './money';
 
 describe('toUnits', () => {
   it('reads a decimal amount as 7-decimal units', () => {
@@ -94,5 +94,29 @@ describe('checkTpSl', () => {
     ['short', null, 1090n],
   ] as const)('refuses a wrong %s level (tp %s, sl %s)', (direction, tp, sl) => {
     expect(checkTpSl(1000n, 10, direction, tp, sl)).not.toBeNull();
+  });
+});
+
+describe('usd', () => {
+  it('puts the dollar sign after the minus sign', () => {
+    expect(usd(15_000_000_000n)).toBe('$1,500.00');
+    expect(usd(-68_900_000n)).toBe('-$6.89');
+    expect(usd('1102000', 5)).toBe('$0.11020');
+  });
+});
+
+describe('usdShort', () => {
+  it('drops only a .00', () => {
+    expect(usdShort(15_000_000_000n)).toBe('$1,500');
+    expect(usdShort('1005000000')).toBe('$100.50');
+    expect(usdShort(1_000_500_000n)).toBe('$100.05');
+  });
+});
+
+describe('percentOf', () => {
+  it('is signed, with two decimals', () => {
+    expect(percentOf(-17_400_000n, 1_000_000_000n)).toBe('-1.74%');
+    expect(percentOf(50_000_000n, 1_000_000_000n)).toBe('+5.00%');
+    expect(percentOf(0n, 1_000_000_000n)).toBe('0.00%');
   });
 });
